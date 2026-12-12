@@ -5,3 +5,7 @@ build.noindex/
 .wrangler/
 .DS_Store
 /douyin
+ci-out/
+.mygosrc/
+cio2/
+dist/
