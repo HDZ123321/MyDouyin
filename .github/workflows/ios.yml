@@ -10,42 +10,7 @@ on:
       - '**.go'
 
 jobs:
-  ios-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Toolchain
-        run: |
-          go version
-          go tool mygo version || true
-      - name: Probe
-        id: probe
-        continue-on-error: true
-        run: |
-          GOOS=ios GOARCH=arm64 go build -o /dev/null . 2>&1 | tee probe.log
-      - name: Build ipa
-        id: build
-        continue-on-error: true
-        run: |
-          go tool mygo build -platform ios 2>&1 | tee build.log
-          ls -lh dist/ios-arm64/ || true
-      - name: Upload
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-out
-          path: |
-            probe.log
-            build.log
-            dist/ios-arm64/*.ipa
-          retention-days: 7
-          if-no-files-found: ignore
-
-  ios-macos:
+  probe-cgo:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -53,38 +18,51 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Toolchain
-        run: |
-          go version
-          go tool mygo version || true
-          xcodebuild -version
-      - name: Probe
+      - name: iOS cgo cross-compile probe
         id: probe
         continue-on-error: true
         run: |
-          GOOS=ios GOARCH=arm64 go build -o /dev/null . 2>&1 | tee probe.log
-      - name: Error summary
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          cc="$(xcrun -f clang) -isysroot $SDK -arch arm64 -mios-version-min=17.0"
+          CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$cc" \
+            go build -o /dev/null . 2>&1 | tee probe.log
+      - name: Summary
         if: always()
         run: |
-          echo "---- 报错文件 Top 30 ----"
+          echo "---- 报错 Top 30 文件 ----"
           grep -oE '[A-Za-z0-9_./-]+\.go:[0-9]+' probe.log 2>/dev/null | cut -d: -f1 | sort | uniq -c | sort -rn | head -30 || true
-          echo "---- 报错行数 ----"
-          wc -l < probe.log || true
-      - name: Build ipa
+          echo "---- 行数 ----"; wc -l < probe.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-log
+          path: probe.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+  build-beta:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Upgrade mygo to beta + build unsigned ipa
         id: build
-        if: steps.probe.outcome == 'success'
         continue-on-error: true
         run: |
-          go tool mygo build -platform ios 2>&1 | tee build.log
-          ls -lh dist/ios-arm64/ || true
-      - name: Upload
+          go get github.com/egoist/mygo@v1.0.0-beta.12 2>&1 | tee build.log
+          go mod tidy 2>&1 | tee -a build.log
+          go tool mygo build -platform ios 2>&1 | tee -a build.log
+          ls -lh dist/ios-arm64/ 2>&1 | tee -a build.log || true
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: macos-out
+          name: beta-out
           path: |
-            probe.log
             build.log
             dist/ios-arm64/*.ipa
+            go.mod
           retention-days: 7
           if-no-files-found: ignore

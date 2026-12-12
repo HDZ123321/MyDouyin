@@ -1,0 +1,12 @@
+go: downloading github.com/ebitengine/purego v0.11.1
+go: downloading github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
+go: downloading golang.org/x/image v0.46.0
+go: downloading github.com/coder/websocket v1.8.15
+go: downloading golang.org/x/net v0.59.0
+go: downloading github.com/andybalholm/brotli v1.3.0
+go: downloading github.com/margbug01/openhongguo v0.4.2-0.20261203031615-37a904767800
+go: downloading github.com/MoeForge/moejs v0.1.1
+go: downloading github.com/hajimehoshi/go-mp3 v0.3.4
+go: downloading github.com/MoeForge/moego v0.1.0-alpha.3
+go: downloading github.com/go-text/typesetting v0.3.5
+ios/arm64 requires external (cgo) linking, but cgo is not enabled
