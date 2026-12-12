@@ -1,5 +1,0 @@
-
-  MyGo!!!!! v0.11.1  build
-
-
-  error: no unsigned provisioning profile for dev.margbug.mydouyin. Make one for the identifier in Xcode (Settings › Accounts) or at developer.apple.com, and set ios.team, or ios.provisioningProfile in mygo.json
