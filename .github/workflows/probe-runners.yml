@@ -1,0 +1,26 @@
+name: probe-runners
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/probe-runners.yml'
+
+jobs:
+  on-ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok-ubuntu
+  on-macos-latest:
+    runs-on: macos-latest
+    steps:
+      - run: echo ok-macos-latest
+  on-macos-15:
+    runs-on: macos-15
+    steps:
+      - run: echo ok-macos-15
+  on-macos-13:
+    runs-on: macos-13
+    steps:
+      - run: echo ok-macos-13
