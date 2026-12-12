@@ -8,7 +8,7 @@ on:
       - '.github/workflows/ios.yml'
 
 jobs:
-  ios:
+  census:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -16,34 +16,26 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: Toolchain
-        run: |
-          go version
-          uname -m
-          xcodebuild -version
-
-      - name: Drop mygo fork replace + upgrade to beta (unsigned support)
+      - name: Swap mygo to beta
         continue-on-error: true
         run: |
           go mod edit -dropreplace=github.com/egoist/mygo
-          go get github.com/egoist/mygo@v1.0.0-beta.12 2>&1 | tee build.log
-          go mod tidy 2>&1 | tee -a build.log
-          grep -E 'mygo' go.mod | tee -a build.log
-
-      - name: Build unsigned ipa
+          go get github.com/egoist/mygo@v1.0.0-beta.12 > /dev/null 2>&1
+          go mod tidy > /dev/null 2>&1
+      - name: Full error census (no 10-error limit)
         continue-on-error: true
         run: |
-          go tool mygo build -platform ios 2>&1 | tee -a build.log
-          ls -lh dist/ios-arm64/ 2>&1 | tee -a build.log || true
-
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          cc="$(xcrun -f clang) -isysroot $SDK -arch arm64 -mios-version-min=17.0"
+          CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$cc" \
+            go build -gcflags=-e -o /dev/null . 2>&1 | tee all.log || true
+          echo "==== 未定义符号统计 ===="
+          grep -oE 'undefined: [A-Za-z0-9_.]+' all.log | sort | uniq -c | sort -rn | tee -a all.log
+          echo "==== 报错总数 ===="
+          grep -cE '^[^ ].*\.go:[0-9]+' all.log | tee -a all.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-out
-          path: |
-            build.log
-            go.mod
-            dist/ios-arm64/*.ipa
-          retention-days: 7
-          if-no-files-found: ignore
+          name: census
+          path: all.log
+          retention-days: 5
