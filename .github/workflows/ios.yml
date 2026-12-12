@@ -1,0 +1,68 @@
+name: ios
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios.yml'
+      - 'mygo.json'
+      - '**.go'
+
+jobs:
+  ios:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Toolchain
+        run: |
+          go version
+          go tool mygo version || true
+          xcodebuild -version
+
+      - name: Probe (cross-compile only, expect failures)
+        id: probe
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          GOOS=ios GOARCH=arm64 go build -o /dev/null . 2>&1 | tee probe.log
+          echo "exit=$?"
+
+      - name: Error summary
+        if: always()
+        run: |
+          echo "---- 报错文件 Top 30 ----"
+          grep -oE '[A-Za-z0-9_./-]+\.go:[0-9]+' probe.log 2>/dev/null | cut -d: -f1 \
+            | sort | uniq -c | sort -rn | head -30 || true
+          echo "---- 报错总数 ----"
+          wc -l < probe.log || true
+
+      - name: Build ipa
+        if: steps.probe.outcome == 'success'
+        run: |
+          go tool mygo build -platform ios
+          ls -lh dist/ios-arm64/ || true
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-log
+          path: probe.log
+          retention-days: 5
+          if-no-files-found: ignore
+
+      - name: Upload ipa
+        if: steps.probe.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa-unsigned
+          path: dist/ios-arm64/*.ipa
+          retention-days: 30
+          if-no-files-found: error

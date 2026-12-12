@@ -6,6 +6,13 @@
   "macos": {
     "minimumSystemVersion": "13.0"
   },
+  "ios": {
+    "distribution": "unsigned",
+    "backgroundModes": ["audio"],
+    "infoPlist": {
+      "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true }
+    }
+  },
   "resourcesExclude": [
     "*.svg",
     "icon.png"
