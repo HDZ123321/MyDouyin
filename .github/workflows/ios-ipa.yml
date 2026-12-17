@@ -1,0 +1,88 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Override iOS version (leave empty to use mobile-version.txt)"
+        type: string
+        default: ""
+      run_tests:
+        description: "Run MyDouyinTests on iOS Simulator before packaging"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    name: Build iOS arm64 IPA
+    runs-on: macos-15
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest stable Xcode
+        run: |
+          BEST_XCODE="$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -n 1 || true)"
+          if [[ -n "$BEST_XCODE" ]]; then
+            sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build MyDouyinCore.xcframework
+        run: |
+          if [[ "${{ inputs.run_tests }}" == "true" ]]; then
+            ./scripts/build-ios-core.sh --slice device --slice simulator --copy-to ios/Frameworks
+          else
+            ./scripts/build-ios-core.sh --slice device --copy-to ios/Frameworks
+          fi
+
+      - name: Run iOS unit tests (Simulator)
+        if: ${{ inputs.run_tests }}
+        run: |
+          SIM_ID="$(xcrun simctl list devices available iPhone --json | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next((x["udid"] for r in sorted(d, reverse=True) for x in d[r] if x.get("isAvailable") and "iPhone" in x.get("name","")), ""))')"
+          test -n "$SIM_ID"
+          xcodebuild test \
+            -project ios/MyDouyin.xcodeproj \
+            -scheme MyDouyin \
+            -destination "platform=iOS Simulator,id=${SIM_ID}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Build unsigned iOS arm64 IPA (upstream script)
+        run: |
+          chmod +x ./scripts/build-ios-ipa.sh
+          ARGS=(--skip-core --out build.noindex/ios-ipa)
+          if [[ -n "${{ inputs.version }}" ]]; then
+            ARGS+=(--version "${{ inputs.version }}")
+          fi
+          ./scripts/build-ios-ipa.sh "${ARGS[@]}"
+          for f in build.noindex/ios-ipa/*.ipa; do
+            shasum -a 256 "$f" > "${f}.sha256"
+          done
+          ls -lh build.noindex/ios-ipa
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyDouyin-ios-arm64-unsigned-ipa
+          path: |
+            build.noindex/ios-ipa/*.ipa
+            build.noindex/ios-ipa/*.sha256
+          if-no-files-found: error
+          retention-days: 30
