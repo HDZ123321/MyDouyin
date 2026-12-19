@@ -26,6 +26,19 @@ final class ModeDeckSheetController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let esc = UIKeyCommand(title: "关闭", action: #selector(didTapClose), input: UIKeyCommand.inputEscape, modifierFlags: [])
+        esc.wantsPriorityOverSystemBehavior = true
+        return [esc]
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        becomeFirstResponder()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.canvas
@@ -78,6 +91,7 @@ final class ModeDeckSheetController: UIViewController {
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.accessibilityLabel = "关闭切换平台"
         closeButton.addTarget(self, action: #selector(didTapClose), for: .touchUpInside)
+        closeButton.enablePadPointerInteraction(style: .highlight)
 
         quickNavStack.axis = .horizontal
         quickNavStack.distribution = .fillEqually
@@ -158,6 +172,7 @@ final class ModeDeckSheetController: UIViewController {
         button.addAction(UIAction { [weak self] _ in
             self?.switchToTabAndDismiss(tab)
         }, for: .touchUpInside)
+        button.enablePadPointerInteraction(style: .highlight)
         return button
     }
 

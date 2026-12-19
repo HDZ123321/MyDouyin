@@ -51,7 +51,11 @@ final class MainShellController: UIViewController {
 
     /// The regular layout with its sidebar folded away: the content needs its own way back.
     var showsSidebarRevealButton: Bool {
-        isRegularLayout == true && isSidebarCollapsed
+        isRegularLayout == true && isSidebarCollapsed && !(isImmersiveDarkChromeActive && cleanScreenChromeHidden)
+    }
+
+    private var isSidebarEffectivelyCollapsed: Bool {
+        isSidebarCollapsed || (isImmersiveDarkChromeActive && cleanScreenChromeHidden)
     }
 
     private var selectedTab: AppTab = .discover
@@ -163,8 +167,13 @@ final class MainShellController: UIViewController {
             makeKeyCommand(title: "影视剧集", input: "4", action: #selector(handleModeGroup4)),
             makeKeyCommand(title: "聚合直播", input: "5", action: #selector(handleModeGroup5)),
             makeKeyCommand(title: "阅读听书", input: "6", action: #selector(handleModeGroup6)),
+            makeKeyCommand(title: "刷新当前页面", input: "r", action: #selector(handleRefreshShortcut)),
             makeKeyCommand(title: "搜索", input: "k", action: #selector(handleSearchShortcut)),
             makeKeyCommand(title: "设置", input: ",", action: #selector(handleSettingsShortcut)),
+            UIKeyCommand(title: "发现", action: #selector(handleTabDiscoverShortcut), input: "1", modifierFlags: [.command, .shift]),
+            UIKeyCommand(title: "搜索页", action: #selector(handleSearchShortcut), input: "2", modifierFlags: [.command, .shift]),
+            UIKeyCommand(title: "片库", action: #selector(handleTabLibraryShortcut), input: "3", modifierFlags: [.command, .shift]),
+            UIKeyCommand(title: "设置页", action: #selector(handleSettingsShortcut), input: "4", modifierFlags: [.command, .shift]),
         ]
         if isRegularLayout == true {
             let title = isSidebarCollapsed ? "显示侧边栏" : "隐藏侧边栏"
@@ -271,8 +280,20 @@ final class MainShellController: UIViewController {
         applySidebarState(animated: animated)
     }
 
+    func toggleSidebar(animated: Bool = true) {
+        guard isRegularLayout == true else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        setSidebarCollapsed(!isSidebarCollapsed, animated: animated)
+    }
+
+    func refreshActiveFeed() {
+        if selectedTab == .discover {
+            discoverBrowseController?.scrollToTopOrRefreshActiveFeed()
+        }
+    }
+
     private func applySidebarState(animated: Bool) {
-        let collapsed = isSidebarCollapsed
+        let collapsed = isSidebarEffectivelyCollapsed
         sidebarLeadingConstraint.constant = collapsed ? -Self.sidebarWidth : 0
         sidebarEdgePan.isEnabled = showsSidebarRevealButton
         if !collapsed {
@@ -280,7 +301,8 @@ final class MainShellController: UIViewController {
         }
         let finish = { [weak self] in
             guard let self else { return }
-            self.sidebarView.isHidden = self.isSidebarCollapsed
+            self.sidebarView.isHidden = self.isSidebarEffectivelyCollapsed
+            self.discoverBrowseController?.refreshBottomOverlayInset()
         }
         if animated, view.window != nil {
             UIView.animate(
@@ -450,6 +472,9 @@ final class MainShellController: UIViewController {
         regularContentHost.backgroundColor = immersive ? .black : Theme.canvas
 
         miniAudioBar.overrideUserInterfaceStyle = immersive ? .dark : .unspecified
+        if isRegularLayout == true {
+            applySidebarState(animated: animated)
+        }
 
         let clearance = compactTabBarClearance
         lastReportedClearance = clearance
@@ -741,6 +766,7 @@ final class MainShellController: UIViewController {
         collapseButton.tintColor = Theme.textSecondary
         collapseButton.accessibilityLabel = "隐藏侧边栏"
         collapseButton.addTarget(self, action: #selector(handleHideSidebar), for: .touchUpInside)
+        collapseButton.enablePadPointerInteraction(style: .highlight)
         collapseButton.translatesAutoresizingMaskIntoConstraints = false
 
         container.addSubview(iconView)
@@ -780,6 +806,24 @@ final class MainShellController: UIViewController {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 self.store.selectOrCycleGroup(group)
                 self.selectTab(.discover)
+            }
+            row.menuProvider = { [weak self] in
+                guard let self else { return nil }
+                let modes = self.store.visibleModes(in: group)
+                guard !modes.isEmpty else { return nil }
+                let actions = modes.map { mode in
+                    UIAction(
+                        title: mode.brandName,
+                        subtitle: mode.label == mode.brandName ? nil : mode.label,
+                        state: self.store.activeMode == mode ? .on : .off
+                    ) { [weak self] _ in
+                        guard let self else { return }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        self.store.selectMode(mode)
+                        self.selectTab(.discover)
+                    }
+                }
+                return UIMenu(title: group.title, children: actions)
             }
             sidebarGroupButtons[group] = row
             sidebarGroupsStack.addArrangedSubview(row)
@@ -1098,6 +1142,18 @@ final class MainShellController: UIViewController {
         selectTab(.settings)
     }
 
+    @objc private func handleTabDiscoverShortcut() {
+        selectTab(.discover)
+    }
+
+    @objc private func handleTabLibraryShortcut() {
+        selectTab(.library)
+    }
+
+    @objc private func handleRefreshShortcut() {
+        refreshActiveFeed()
+    }
+
     @objc private func handleHideSidebar() {
         setSidebarCollapsed(true, animated: true)
     }
@@ -1263,6 +1319,7 @@ private final class SidebarRowButton: UIControl {
         ])
 
         addTarget(self, action: #selector(didTap), for: .touchUpInside)
+        enablePadPointerInteraction(style: .highlight)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SidebarRowButton, _) in
             self.updateAppearance()
         }
@@ -1307,6 +1364,7 @@ private final class SidebarRowButton: UIControl {
 @MainActor
 private final class SidebarModeRowButton: UIControl {
     var onTap: (() -> Void)?
+    var menuProvider: (() -> UIMenu?)?
 
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
@@ -1373,6 +1431,8 @@ private final class SidebarModeRowButton: UIControl {
         ])
 
         addTarget(self, action: #selector(didTap), for: .touchUpInside)
+        enablePadPointerInteraction(style: .highlight)
+        isContextMenuInteractionEnabled = true
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SidebarModeRowButton, _) in
             self.updateAppearance()
         }
@@ -1420,6 +1480,14 @@ private final class SidebarModeRowButton: UIControl {
             titleLabel.font = .systemFont(ofSize: 14, weight: .medium)
             shortcutLabel.textColor = Theme.textTertiary
         }
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let menu = menuProvider?() else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
     }
 
     @objc private func didTap() {

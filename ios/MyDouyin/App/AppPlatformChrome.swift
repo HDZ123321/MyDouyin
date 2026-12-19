@@ -87,15 +87,32 @@ enum AppPlatformChrome {
             modifierFlags: .command
         )
         quickSearchCommand.discoverabilityTitle = "跨平台快速搜索"
+        let refreshCommand = UIKeyCommand(
+            title: "刷新当前页面",
+            image: UIImage(systemName: "arrow.clockwise"),
+            action: #selector(AppDelegate.myDouyinRefreshActiveFeed(_:)),
+            input: "r",
+            modifierFlags: .command
+        )
+        refreshCommand.discoverabilityTitle = "刷新当前推荐或信息流"
         let searchMenu = UIMenu(
             title: "",
             identifier: UIMenu.Identifier("dev.margbug.mydouyin.menu.search"),
             options: .displayInline,
-            children: [quickSearchCommand]
+            children: [quickSearchCommand, refreshCommand]
         )
         builder.insertChild(searchMenu, atStartOfMenu: .file)
 
-        // Toggle Light/Dark Theme (⌘⇧D) + System Appearance inside View menu
+        // Toggle Sidebar (⌘\) + Light/Dark Theme (⌘⇧D) + System Appearance inside View menu
+        let toggleSidebarCommand = UIKeyCommand(
+            title: "显示 / 隐藏侧边栏",
+            image: UIImage(systemName: "sidebar.left"),
+            action: #selector(AppDelegate.myDouyinToggleSidebar(_:)),
+            input: "\\",
+            modifierFlags: .command
+        )
+        toggleSidebarCommand.discoverabilityTitle = "折叠或展开 iPad 左侧导航栏"
+
         let toggleThemeCommand = UIKeyCommand(
             title: "切换亮暗外观",
             image: UIImage(systemName: "circle.lefthalf.filled"),
@@ -114,7 +131,7 @@ enum AppPlatformChrome {
             title: "",
             identifier: UIMenu.Identifier("dev.margbug.mydouyin.menu.appearance"),
             options: .displayInline,
-            children: [toggleThemeCommand, followSystemCommand]
+            children: [toggleSidebarCommand, toggleThemeCommand, followSystemCommand]
         )
         builder.insertChild(appearanceMenu, atStartOfMenu: .view)
 
@@ -169,6 +186,14 @@ extension AppDelegate {
 
     @objc func myDouyinQuickSearch(_ sender: Any?) {
         activeMainShell()?.selectTab(.search)
+    }
+
+    @objc func myDouyinToggleSidebar(_ sender: Any?) {
+        activeMainShell()?.toggleSidebar(animated: true)
+    }
+
+    @objc func myDouyinRefreshActiveFeed(_ sender: Any?) {
+        activeMainShell()?.refreshActiveFeed()
     }
 
     @objc func myDouyinToggleAppearance(_ sender: Any?) {

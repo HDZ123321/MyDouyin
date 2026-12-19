@@ -55,6 +55,7 @@ final class PhotoNoteViewController: UIViewController {
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
+    private var contentWidthConstraint: NSLayoutConstraint?
     private let gallery = NoteGalleryView()
     private let titleLabel = UILabel()
     private let bodyLabel = CommentBodyLabel()
@@ -121,6 +122,33 @@ final class PhotoNoteViewController: UIViewController {
         navigationController?.setNavigationBarHidden(false, animated: animated)
     }
 
+    override var canBecomeFirstResponder: Bool {
+        true
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard !inputField.isFirstResponder else { return nil }
+        let commands: [UIKeyCommand] = [
+            UIKeyCommand(title: "上一张图片", action: #selector(handlePrevImageShortcut), input: UIKeyCommand.inputLeftArrow, modifierFlags: []),
+            UIKeyCommand(title: "下一张图片", action: #selector(handleNextImageShortcut), input: UIKeyCommand.inputRightArrow, modifierFlags: []),
+            UIKeyCommand(title: "返回", action: #selector(handleEscapeShortcut), input: UIKeyCommand.inputEscape, modifierFlags: []),
+        ]
+        commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return commands
+    }
+
+    @objc private func handlePrevImageShortcut() {
+        gallery.stepPage(by: -1)
+    }
+
+    @objc private func handleNextImageShortcut() {
+        gallery.stepPage(by: 1)
+    }
+
+    @objc private func handleEscapeShortcut() {
+        close()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // The custom back button would switch off the edge swipe; this page answers for it.
@@ -128,6 +156,7 @@ final class PhotoNoteViewController: UIViewController {
             previousPopDelegate = pop.delegate
             pop.delegate = self
         }
+        becomeFirstResponder()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -138,9 +167,17 @@ final class PhotoNoteViewController: UIViewController {
         }
     }
 
+    static func readableColumnWidth(for containerWidth: CGFloat) -> CGFloat {
+        containerWidth > 760 ? min(containerWidth - 48, 760) : containerWidth
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        gallery.setImageHeight(noteGalleryHeight(width: view.bounds.width, ratio: galleryRatio))
+        let columnWidth = Self.readableColumnWidth(for: view.bounds.width)
+        if let contentWidthConstraint, abs(contentWidthConstraint.constant - columnWidth) > 0.5 {
+            contentWidthConstraint.constant = columnWidth
+        }
+        gallery.setImageHeight(noteGalleryHeight(width: columnWidth, ratio: galleryRatio))
     }
 
     // MARK: - Navigation bar
@@ -164,12 +201,15 @@ final class PhotoNoteViewController: UIViewController {
         backConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 4)
         backButton.configuration = backConfig
         backButton.accessibilityLabel = isModalRoot ? "关闭" : "返回"
+        backButton.enablePadPointerInteraction(style: .highlight)
         backButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
 
         authorControl.accessibilityIdentifier = "note.author"
+        authorControl.enablePadPointerInteraction(style: .highlight)
         authorControl.addAction(UIAction { [weak self] _ in self?.openAuthor() }, for: .touchUpInside)
 
         followButton.accessibilityIdentifier = "note.follow"
+        followButton.enablePadPointerInteraction(style: .highlight)
         followButton.addAction(UIAction { [weak self] _ in self?.toggleFollow() }, for: .touchUpInside)
 
         var shareConfig = UIButton.Configuration.plain()
@@ -181,6 +221,7 @@ final class PhotoNoteViewController: UIViewController {
         shareConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 0)
         shareButton.configuration = shareConfig
         shareButton.accessibilityLabel = "分享"
+        shareButton.enablePadPointerInteraction(style: .highlight)
         shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .touchUpInside)
 
         navigationItem.hidesBackButton = true
@@ -310,15 +351,19 @@ final class PhotoNoteViewController: UIViewController {
 
         contentStack.addArrangedSubview(textStack)
 
+        let initialWidth = Self.readableColumnWidth(for: max(view.bounds.width, 320))
+        let widthConstraint = contentStack.widthAnchor.constraint(equalToConstant: initialWidth)
+        contentWidthConstraint = widthConstraint
+
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.contentLayoutGuide.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
             contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-            contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            contentStack.centerXAnchor.constraint(equalTo: scrollView.contentLayoutGuide.centerXAnchor),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-            contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            widthConstraint,
         ])
     }
 
@@ -1121,6 +1166,15 @@ private final class NoteGalleryView: UIStackView, UICollectionViewDataSource, UI
     func setImageHeight(_ height: CGFloat) {
         guard abs(imageHeight.constant - height) > 0.5 else { return }
         imageHeight.constant = height
+    }
+
+    func stepPage(by delta: Int) {
+        guard urls.count > 1 else { return }
+        let target = min(max(pageControl.currentPage + delta, 0), urls.count - 1)
+        guard target != pageControl.currentPage else { return }
+        let width = max(collectionView.bounds.width, 1)
+        collectionView.setContentOffset(CGPoint(x: CGFloat(target) * width, y: 0), animated: true)
+        show(page: target)
     }
 
     override func layoutSubviews() {

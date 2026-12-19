@@ -61,6 +61,10 @@ final class AppRouter: AppRouting {
 
     func presentModeDeck(from presenter: UIViewController) {
         let vc = ModeDeckSheetController(store: store, router: self)
+        if presenter.traitCollection.userInterfaceIdiom == .pad {
+            vc.modalPresentationStyle = .formSheet
+            vc.preferredContentSize = CGSize(width: 600, height: 640)
+        }
         if let sheet = vc.sheetPresentationController {
             let deckDetent = UISheetPresentationController.Detent.custom(identifier: .init("modeDeck")) { context in
                 min(context.maximumDetentValue * 0.78, 620)
@@ -190,6 +194,10 @@ final class AppRouter: AppRouting {
 
     func openAudioPlayer(from presenter: UIViewController) {
         let vc = AudioPlayerViewController(store: store)
+        if presenter.traitCollection.userInterfaceIdiom == .pad {
+            vc.modalPresentationStyle = .formSheet
+            vc.preferredContentSize = CGSize(width: 540, height: 700)
+        }
         if let sheet = vc.sheetPresentationController {
             sheet.detents = [.large()]
             sheet.prefersGrabberVisible = true
@@ -202,6 +210,10 @@ final class AppRouter: AppRouting {
         guard let repository = store.coreRepository else { return }
         if item.isAudio {
             let vc = AudioPlayerViewController(store: store, offlineDownload: item)
+            if presenter.traitCollection.userInterfaceIdiom == .pad {
+                vc.modalPresentationStyle = .formSheet
+                vc.preferredContentSize = CGSize(width: 540, height: 700)
+            }
             if let sheet = vc.sheetPresentationController {
                 sheet.detents = [.large()]
                 sheet.prefersGrabberVisible = true
@@ -231,6 +243,10 @@ final class AppRouter: AppRouting {
             episode: episode,
             defaultToEpisode: defaultToEpisode
         )
+        if presenter.traitCollection.userInterfaceIdiom == .pad {
+            vc.modalPresentationStyle = .formSheet
+            vc.preferredContentSize = CGSize(width: 520, height: 680)
+        }
         if let sheet = vc.sheetPresentationController {
             let douyinDetent = UISheetPresentationController.Detent.custom(identifier: .init("commentsSheet")) { context in
                 context.maximumDetentValue * 0.70

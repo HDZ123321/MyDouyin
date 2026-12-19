@@ -289,6 +289,7 @@ final class ShortVideoCardCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         setup()
+        enablePadPointerInteraction(style: .lift)
     }
 
     required init?(coder: NSCoder) {
@@ -418,6 +419,7 @@ final class DramaPosterCardCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         setup()
+        enablePadPointerInteraction(style: .lift)
     }
 
     required init?(coder: NSCoder) {
@@ -545,6 +547,7 @@ final class LandscapeVideoCardCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         setup()
+        enablePadPointerInteraction(style: .lift)
     }
 
     required init?(coder: NSCoder) {
@@ -748,6 +751,7 @@ final class LiveRoomCardCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         setup()
+        enablePadPointerInteraction(style: .lift)
     }
 
     required init?(coder: NSCoder) {
@@ -895,6 +899,7 @@ final class BookListRowCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         setup()
+        enablePadPointerInteraction(style: .highlight)
     }
 
     required init?(coder: NSCoder) {
@@ -1082,6 +1087,7 @@ final class AudioRowCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         setup()
+        enablePadPointerInteraction(style: .highlight)
     }
 
     required init?(coder: NSCoder) {
@@ -1237,6 +1243,7 @@ final class HongguoCompactRowCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         setup()
+        enablePadPointerInteraction(style: .highlight)
     }
 
     required init?(coder: NSCoder) {
@@ -1922,6 +1929,7 @@ final class RankedPosterCardCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         setup()
+        enablePadPointerInteraction(style: .lift)
     }
 
     required init?(coder: NSCoder) {

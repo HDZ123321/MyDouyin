@@ -256,7 +256,7 @@ final class LibraryViewController: UIViewController {
 
         switch section {
         case .history:
-            let columns = width >= 680 ? 2 : 1
+            let columns = width >= 1120 ? 3 : (width >= 680 ? 2 : 1)
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(102)
@@ -272,7 +272,7 @@ final class LibraryViewController: UIViewController {
             return layoutSection
 
         case .posterCollection:
-            let columns = width >= 960 ? 5 : (width >= 600 ? 4 : 3)
+            let columns = width >= 1160 ? 6 : (width >= 860 ? 5 : (width >= 580 ? 4 : 3))
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(216)
@@ -289,7 +289,7 @@ final class LibraryViewController: UIViewController {
             return layoutSection
 
         case .landscapeCollection:
-            let columns = width >= 960 ? 3 : 2
+            let columns = width >= 1160 ? 4 : (width >= 760 ? 3 : 2)
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(180)
@@ -306,7 +306,7 @@ final class LibraryViewController: UIViewController {
             return layoutSection
 
         case .books:
-            let columns = width >= 760 ? 2 : 1
+            let columns = width >= 1120 ? 3 : (width >= 720 ? 2 : 1)
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(122)
@@ -323,7 +323,7 @@ final class LibraryViewController: UIViewController {
             return layoutSection
 
         case .audio:
-            let columns = width >= 760 ? 2 : 1
+            let columns = width >= 1120 ? 3 : (width >= 720 ? 2 : 1)
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(90)
@@ -340,7 +340,7 @@ final class LibraryViewController: UIViewController {
             return layoutSection
 
         case .downloads:
-            let columns = width >= 680 ? 2 : 1
+            let columns = width >= 1120 ? 3 : (width >= 680 ? 2 : 1)
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(92)
@@ -356,9 +356,12 @@ final class LibraryViewController: UIViewController {
             return layoutSection
 
         case .sources:
-            let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(74))
+            let columns = width >= 820 ? 2 : 1
+            let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(74))
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(74))
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            group.interItemSpacing = .fixed(Theme.Space.md)
 
             let layoutSection = NSCollectionLayoutSection(group: group)
             layoutSection.interGroupSpacing = 10

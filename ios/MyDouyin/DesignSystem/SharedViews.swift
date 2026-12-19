@@ -75,6 +75,7 @@ final class ModeSwitcherPill: UIControl {
             self.updateBorder()
         }
         updateBorder()
+        enablePadPointerInteraction(style: .highlight)
     }
 
     override var isHighlighted: Bool {
@@ -202,6 +203,7 @@ final class FilterChipCell: UICollectionViewCell {
             stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
             stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
         ])
+        enablePadPointerInteraction(style: .highlight)
     }
 
     required init?(coder: NSCoder) {
@@ -311,5 +313,45 @@ final class GradientView: UIView {
             trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+    }
+}
+
+// MARK: - iPadOS Trackpad & Mouse Pointer Interaction
+
+enum PadPointerStyleKind: Sendable {
+    case highlight
+    case lift
+}
+
+@MainActor
+private final class PadPointerInteractionDelegate: NSObject, UIPointerInteractionDelegate {
+    static let highlight = PadPointerInteractionDelegate(kind: .highlight)
+    static let lift = PadPointerInteractionDelegate(kind: .lift)
+
+    private let kind: PadPointerStyleKind
+
+    private init(kind: PadPointerStyleKind) {
+        self.kind = kind
+        super.init()
+    }
+
+    func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
+        guard let targetView = interaction.view, targetView.window != nil else { return nil }
+        let preview = UITargetedPreview(view: targetView)
+        switch kind {
+        case .highlight:
+            return UIPointerStyle(effect: .highlight(preview))
+        case .lift:
+            return UIPointerStyle(effect: .lift(preview))
+        }
+    }
+}
+
+extension UIView {
+    /// Adds native iPadOS trackpad/mouse pointer magnetism to interactive controls and cards.
+    @MainActor
+    func enablePadPointerInteraction(style: PadPointerStyleKind = .highlight) {
+        let delegate: PadPointerInteractionDelegate = style == .lift ? .lift : .highlight
+        addInteraction(UIPointerInteraction(delegate: delegate))
     }
 }

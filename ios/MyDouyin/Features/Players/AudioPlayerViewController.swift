@@ -114,8 +114,28 @@ final class AudioPlayerViewController: UIViewController {
         )
     }
 
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let items: [(String, String, Selector)] = [
+            (" ", "播放 / 暂停", #selector(didTapPlayPause)),
+            (UIKeyCommand.inputLeftArrow, "后退 15 秒", #selector(didTapSkipBack)),
+            (UIKeyCommand.inputRightArrow, "快进 30 秒", #selector(didTapSkipForward)),
+            ("[", "上一集", #selector(didTapPrevTrack)),
+            ("]", "下一集", #selector(didTapNextTrack)),
+            ("s", "切换倍速", #selector(didTapSpeedCycle)),
+            (UIKeyCommand.inputEscape, "收起播放器", #selector(didTapDismiss)),
+        ]
+        return items.map { input, title, action in
+            let cmd = UIKeyCommand(title: title, action: action, input: input, modifierFlags: [])
+            cmd.wantsPriorityOverSystemBehavior = true
+            return cmd
+        }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        becomeFirstResponder()
         if offlineStartFailed {
             offlineStartFailed = false
             ToastPresenter.show("离线文件已不存在，请重新下载", in: self)
@@ -164,6 +184,7 @@ final class AudioPlayerViewController: UIViewController {
         dismissButton.accessibilityLabel = "收起播放器"
         dismissButton.translatesAutoresizingMaskIntoConstraints = false
         dismissButton.addTarget(self, action: #selector(didTapDismiss), for: .touchUpInside)
+        dismissButton.enablePadPointerInteraction(style: .highlight)
 
         topBar.addSubview(modeBadge)
         topBar.addSubview(dismissButton)
@@ -267,6 +288,7 @@ final class AudioPlayerViewController: UIViewController {
         playPauseButton.configuration = playCfg
         playPauseButton.translatesAutoresizingMaskIntoConstraints = false
         playPauseButton.addTarget(self, action: #selector(didTapPlayPause), for: .touchUpInside)
+        playPauseButton.enablePadPointerInteraction(style: .lift)
 
         let transportStack = UIStackView(arrangedSubviews: [
             skipBackButton,
@@ -415,6 +437,7 @@ final class AudioPlayerViewController: UIViewController {
         button.configuration = cfg
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(self, action: action, for: .touchUpInside)
+        button.enablePadPointerInteraction(style: .highlight)
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: 46),
             button.heightAnchor.constraint(equalToConstant: 46),
@@ -439,6 +462,7 @@ final class AudioPlayerViewController: UIViewController {
         button.configuration = cfg
         button.applyContinuousCorners(Theme.Radius.control)
         button.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
+        button.enablePadPointerInteraction(style: .highlight)
     }
 
     private func updateUtilityButtonBorders() {

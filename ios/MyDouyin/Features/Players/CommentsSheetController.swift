@@ -92,6 +92,12 @@ final class CommentsSheetController: UIViewController {
 
     private var accentColor: UIColor { Theme.accent(for: card.source) }
 
+    /// Optional close handler used when embedded inside iPad's wide inline comments side panel.
+    var onClose: (() -> Void)?
+
+    /// True while the composer text field is editing so parent keyboard shortcuts yield to typing.
+    var isTextInputActive: Bool { inputField.isFirstResponder }
+
     /// "按时间" keeps the core's order; "按热度" sorts by likes. Pinned comments stay on top.
     private var displayedComments: [CommentItem] {
         let items = currentState.comments
@@ -239,7 +245,7 @@ final class CommentsSheetController: UIViewController {
         sortButton.translatesAutoresizingMaskIntoConstraints = false
 
         configureCloseCircle(closeButton)
-        closeButton.isHidden = !searchPromptRow.isHidden
+        closeButton.isHidden = !searchPromptRow.isHidden && onClose == nil
 
         tabBarRow.addSubview(primaryTabButton)
         tabBarRow.addSubview(secondaryTabButton)
@@ -977,6 +983,10 @@ final class CommentsSheetController: UIViewController {
     // MARK: - Actions
 
     @objc private func didTapClose() {
+        if let onClose {
+            onClose()
+            return
+        }
         dismiss(animated: true)
     }
 

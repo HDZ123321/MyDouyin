@@ -12,8 +12,9 @@ final class NovelReaderViewController: UIViewController {
     private var isTTSActive: Bool = false
     private var bookmarkedChapters: Set<Int> = []
 
-    // Reading canvas: the chapter one page at a time, turned by finger-following pan, vertical swipes, and edge taps.
+    // Reading canvas: the chapter one page (or iPad two-page spread) at a time, turned by pan, swipes, taps, and keys.
     private let pageHost = UIView()
+    private var pageHostWidthConstraint: NSLayoutConstraint?
     private var pageView: UIView?
     private let pagePanGesture = UIPanGestureRecognizer()
     private var panDirection: Int = 0 // +1 forward (drag left), -1 backward (drag right)
@@ -21,12 +22,53 @@ final class NovelReaderViewController: UIViewController {
     private var panPeekIsCrossChapter = false
     private var panCancelledForHUD = false
     private let loadingSpinner = UIActivityIndicatorView(style: .medium)
-    /// The chapter laid out for `pageHost`'s size; rebuilt when its text, font, colours or size change.
+    /// The chapter laid out for `pageHost`'s column size; rebuilt when its text, font, colours or size change.
     private var pages: ChapterPages?
     private var pageIndex = 0
     /// Where to land once `pageHost` has a size to lay the chapter out in.
     private var pendingPageTarget: PageTarget = .first
     private var laidOutSize: CGSize = .zero
+    private var laidOutTwoPage = false
+    private var lastTrackpadPageTurnAt: CFTimeInterval = 0
+
+    struct SpreadMetrics: Equatable {
+        let isTwoPage: Bool
+        let hostWidth: CGFloat
+        let columnWidth: CGFloat
+        let gutter: CGFloat
+    }
+
+    static func spreadMetrics(for containerWidth: CGFloat, idiom: UIUserInterfaceIdiom) -> SpreadMetrics {
+        guard containerWidth > 0 else {
+            return SpreadMetrics(isTwoPage: false, hostWidth: 0, columnWidth: 0, gutter: 0)
+        }
+        if idiom != .phone && containerWidth >= 760 {
+            let gutter: CGFloat = 56
+            let hostWidth = min(containerWidth - 88, 1120)
+            let columnWidth = max(240, floor((hostWidth - gutter) / 2))
+            return SpreadMetrics(isTwoPage: true, hostWidth: hostWidth, columnWidth: columnWidth, gutter: gutter)
+        }
+        let hostWidth = max(120, min(containerWidth - 44, 660))
+        return SpreadMetrics(isTwoPage: false, hostWidth: hostWidth, columnWidth: hostWidth, gutter: 0)
+    }
+
+    private var currentSpreadMetrics: SpreadMetrics {
+        Self.spreadMetrics(for: view.bounds.width, idiom: traitCollection.userInterfaceIdiom)
+    }
+
+    private var isTwoPageSpread: Bool {
+        laidOutTwoPage
+    }
+
+    private var spreadPageStep: Int {
+        isTwoPageSpread ? 2 : 1
+    }
+
+    private func alignedSpreadStart(for rawIndex: Int, totalPages: Int) -> Int {
+        guard totalPages > 0 else { return 0 }
+        let clamped = min(max(0, rawIndex), totalPages - 1)
+        return isTwoPageSpread ? (clamped - (clamped % 2)) : clamped
+    }
 
     // Persistent minimal footer
     private let footerBar = UIView()
@@ -125,6 +167,35 @@ final class NovelReaderViewController: UIViewController {
         paperTheme == .oledInk ? .lightContent : .darkContent
     }
 
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        [
+            makeKeyCommand(input: UIKeyCommand.inputRightArrow, title: "下一页", action: #selector(handleNextPageKey)),
+            makeKeyCommand(input: UIKeyCommand.inputDownArrow, title: "下一页", action: #selector(handleNextPageKey)),
+            makeKeyCommand(input: " ", title: "下一页", action: #selector(handleNextPageKey)),
+            makeKeyCommand(input: "j", title: "下一页", action: #selector(handleNextPageKey)),
+            makeKeyCommand(input: UIKeyCommand.inputLeftArrow, title: "上一页", action: #selector(handlePrevPageKey)),
+            makeKeyCommand(input: UIKeyCommand.inputUpArrow, title: "上一页", action: #selector(handlePrevPageKey)),
+            makeKeyCommand(input: "k", title: "上一页", action: #selector(handlePrevPageKey)),
+            makeKeyCommand(input: "]", title: "下一章", action: #selector(didTapNextChapter)),
+            makeKeyCommand(input: "[", title: "上一章", action: #selector(didTapPrevChapter)),
+            makeKeyCommand(input: "=", title: "增大字号", action: #selector(didTapFontLarger)),
+            makeKeyCommand(input: "+", title: "增大字号", action: #selector(didTapFontLarger)),
+            makeKeyCommand(input: "-", title: "减小字号", action: #selector(didTapFontSmaller)),
+            makeKeyCommand(input: "t", title: "章节目录", action: #selector(didTapTOC)),
+            makeKeyCommand(input: "b", title: "添加/移除书签", action: #selector(didTapBookmark)),
+            makeKeyCommand(input: "m", title: "显示/隐藏阅读菜单", action: #selector(handleToggleHUDKey)),
+            makeKeyCommand(input: UIKeyCommand.inputEscape, title: "返回", action: #selector(handleEscapeKey)),
+        ]
+    }
+
+    private func makeKeyCommand(input: String, title: String, action: Selector) -> UIKeyCommand {
+        let command = UIKeyCommand(title: title, action: action, input: input, modifierFlags: [])
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+    }
+
     // MARK: - Lifecycle
 
     override func viewDidLoad() {
@@ -179,6 +250,7 @@ final class NovelReaderViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        becomeFirstResponder()
         store.recordHistory(book)
         brightnessSlider.value = Float(activeScreen.brightness)
         syncAutoTurnTimer()
@@ -187,7 +259,12 @@ final class NovelReaderViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if pageHost.bounds.width > 0, pageHost.bounds.size != laidOutSize {
+        let metrics = currentSpreadMetrics
+        if metrics.hostWidth > 0, let widthConstraint = pageHostWidthConstraint, abs(widthConstraint.constant - metrics.hostWidth) > 0.5 {
+            widthConstraint.constant = metrics.hostWidth
+            view.layoutIfNeeded()
+        }
+        if pageHost.bounds.width > 0, pageHost.bounds.size != laidOutSize || metrics.isTwoPage != laidOutTwoPage {
             relayoutKeepingPlace()
         }
     }
@@ -235,22 +312,28 @@ final class NovelReaderViewController: UIViewController {
             view.addGestureRecognizer(swipe)
         }
 
+        // Magic Keyboard trackpad two-finger scroll & mouse wheel page turning on iPad
+        let scrollPan = UIPanGestureRecognizer(target: self, action: #selector(handleTrackpadScroll(_:)))
+        scrollPan.allowedScrollTypesMask = .all
+        scrollPan.maximumNumberOfTouches = 0
+        scrollPan.delegate = self
+        view.addGestureRecognizer(scrollPan)
+
         loadingSpinner.hidesWhenStopped = true
         loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingSpinner)
 
-        let maxMeasure = pageHost.widthAnchor.constraint(lessThanOrEqualToConstant: 660)
+        let widthConstraint = pageHost.widthAnchor.constraint(equalToConstant: 660)
+        widthConstraint.priority = UILayoutPriority(999)
+        pageHostWidthConstraint = widthConstraint
         let maxFrameWidth = pageHost.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -44)
-        let fullWidth = pageHost.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -44)
-        fullWidth.priority = UILayoutPriority(999)
 
         NSLayoutConstraint.activate([
             pageHost.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
             pageHost.bottomAnchor.constraint(equalTo: footerBar.topAnchor, constant: -8),
             pageHost.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             maxFrameWidth,
-            fullWidth,
-            maxMeasure,
+            widthConstraint,
 
             loadingSpinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             loadingSpinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
@@ -507,14 +590,21 @@ final class NovelReaderViewController: UIViewController {
         panelStack.addArrangedSubview(styleRow)
         panelStack.addArrangedSubview(actionsRow)
 
+        let panelMaxWidth = panelStack.widthAnchor.constraint(lessThanOrEqualToConstant: 680)
+        let panelPreferredWidth = panelStack.widthAnchor.constraint(equalTo: bottomPanel.widthAnchor, constant: -40)
+        panelPreferredWidth.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
             bottomPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bottomPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bottomPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             panelStack.topAnchor.constraint(equalTo: bottomPanel.topAnchor, constant: 16),
-            panelStack.leadingAnchor.constraint(equalTo: bottomPanel.leadingAnchor, constant: 20),
-            panelStack.trailingAnchor.constraint(equalTo: bottomPanel.trailingAnchor, constant: -20),
+            panelStack.centerXAnchor.constraint(equalTo: bottomPanel.centerXAnchor),
+            panelStack.leadingAnchor.constraint(greaterThanOrEqualTo: bottomPanel.leadingAnchor, constant: 20),
+            panelStack.trailingAnchor.constraint(lessThanOrEqualTo: bottomPanel.trailingAnchor, constant: -20),
+            panelPreferredWidth,
+            panelMaxWidth,
             panelStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -14),
         ])
     }
@@ -528,6 +618,7 @@ final class NovelReaderViewController: UIViewController {
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
         button.configuration = cfg
         button.addTarget(self, action: action, for: .touchUpInside)
+        button.enablePadPointerInteraction(style: .highlight)
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -545,6 +636,7 @@ final class NovelReaderViewController: UIViewController {
         button.configuration = cfg
         button.heightAnchor.constraint(equalToConstant: 36).isActive = true
         button.addTarget(self, action: action, for: .touchUpInside)
+        button.enablePadPointerInteraction(style: .highlight)
     }
 
     private func configureBottomActionButton(_ button: UIButton, symbol: String, title: String, action: Selector) {
@@ -564,6 +656,7 @@ final class NovelReaderViewController: UIViewController {
         button.configuration = cfg
         button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         button.addTarget(self, action: action, for: .touchUpInside)
+        button.enablePadPointerInteraction(style: .highlight)
     }
 
     // MARK: - Rendering & Theming
@@ -696,22 +789,62 @@ final class NovelReaderViewController: UIViewController {
         return (text, starts)
     }
 
-    /// Lays the chapter out for the page size and shows the page `target` names.
+    /// Lays the chapter out for the page (or two-page column) size and shows the spread `target` names.
     private func layoutChapter(at target: PageTarget, turn: PageTurn? = nil) {
         let size = pageHost.bounds.size
         guard size.width > 0, size.height > 0 else {
             pendingPageTarget = target
             return
         }
+        let metrics = currentSpreadMetrics
         laidOutSize = size
+        laidOutTwoPage = metrics.isTwoPage
+        let columnSize: CGSize
+        if metrics.isTwoPage {
+            let colW = max(200, floor((size.width - metrics.gutter) / 2))
+            columnSize = CGSize(width: colW, height: size.height)
+        } else {
+            columnSize = size
+        }
         let (text, starts) = chapterText()
         let laidOut = ChapterPages(
-            text: text, paragraphStarts: starts, pageSize: size,
+            text: text, paragraphStarts: starts, pageSize: columnSize,
             background: Theme.readerColors(for: paperTheme).background
         )
         laidOut.highlight(paragraph: spokenParagraph, color: accentColor.withAlphaComponent(0.16))
         pages = laidOut
         showPage(laidOut.index(for: target), turn: turn)
+    }
+
+    private func makeSpreadView(startingAt startIndex: Int, pages: ChapterPages) -> UIView {
+        guard isTwoPageSpread else {
+            return pages.view(for: startIndex)
+        }
+        let bounds = pageHost.bounds
+        let colors = Theme.readerColors(for: paperTheme)
+        let gutter = currentSpreadMetrics.gutter
+        let colW = max(200, floor((bounds.width - gutter) / 2))
+
+        let spread = UIView(frame: bounds)
+        spread.backgroundColor = colors.background
+
+        let leftView = pages.view(for: startIndex)
+        leftView.frame = CGRect(x: 0, y: 0, width: colW, height: bounds.height)
+        spread.addSubview(leftView)
+
+        let spineWidth = 1.0 / max(traitCollection.displayScale, 2.0)
+        let spineX = round(colW + gutter / 2)
+        let spine = UIView(frame: CGRect(x: spineX, y: 8, width: spineWidth, height: max(0, bounds.height - 16)))
+        spine.backgroundColor = colors.inkDim.withAlphaComponent(0.18)
+        spine.isUserInteractionEnabled = false
+        spread.addSubview(spine)
+
+        if startIndex + 1 < pages.count {
+            let rightView = pages.view(for: startIndex + 1)
+            rightView.frame = CGRect(x: colW + gutter, y: 0, width: colW, height: bounds.height)
+            spread.addSubview(rightView)
+        }
+        return spread
     }
 
     /// Lays the chapter out again (new font, colours or size) on the page holding the first
@@ -727,8 +860,8 @@ final class NovelReaderViewController: UIViewController {
     private func showPage(_ index: Int, turn: PageTurn? = nil) {
         cleanupPanPeek()
         guard let pages else { return }
-        pageIndex = min(max(0, index), pages.count - 1)
-        let incoming = pages.view(for: pageIndex)
+        pageIndex = alignedSpreadStart(for: index, totalPages: pages.count)
+        let incoming = makeSpreadView(startingAt: pageIndex, pages: pages)
         let outgoing = pageView
         incoming.frame = pageHost.bounds
         incoming.transform = .identity
@@ -764,7 +897,11 @@ final class NovelReaderViewController: UIViewController {
     }
 
     private func updateFooterProgressLabel(pagesCount: Int) {
-        footerProgressLabel.text = "\(currentChapterIndex + 1)/\(chapterCount)章 · \(pageIndex + 1)/\(pagesCount)页"
+        if isTwoPageSpread && pageIndex + 1 < pagesCount {
+            footerProgressLabel.text = "\(currentChapterIndex + 1)/\(chapterCount)章 · \(pageIndex + 1)-\(pageIndex + 2)/\(pagesCount)页"
+        } else {
+            footerProgressLabel.text = "\(currentChapterIndex + 1)/\(chapterCount)章 · \(pageIndex + 1)/\(pagesCount)页"
+        }
     }
 
     private func refreshFooterStatus() {
@@ -802,13 +939,14 @@ final class NovelReaderViewController: UIViewController {
         UIApplication.shared.isIdleTimerDisabled = keepAwake
     }
 
-    /// One page on, or into the next chapter's first page; back lands on the previous chapter's last.
+    /// One page (or spread) on, or into the next chapter's first page; back lands on the previous chapter's last.
     private func turnPage(forward: Bool, vertical: Bool) {
         guard let pages, !isChapterLoading else { return }
         let turn = PageTurn(forward: forward, vertical: vertical)
+        let step = spreadPageStep
         if forward {
-            if pageIndex + 1 < pages.count {
-                showPage(pageIndex + 1, turn: turn)
+            if pageIndex + step < pages.count {
+                showPage(pageIndex + step, turn: turn)
                 saveProgress()
             } else if hasNextChapter {
                 transitionToChapter(currentChapterIndex + 1, landing: .first, turn: turn)
@@ -817,7 +955,7 @@ final class NovelReaderViewController: UIViewController {
             }
         } else {
             if pageIndex > 0 {
-                showPage(pageIndex - 1, turn: turn)
+                showPage(max(0, pageIndex - step), turn: turn)
                 saveProgress()
             } else if hasPrevChapter {
                 transitionToChapter(currentChapterIndex - 1, landing: .last, turn: turn)
@@ -916,14 +1054,15 @@ final class NovelReaderViewController: UIViewController {
 
     // MARK: - TTS
 
-    /// Marks the paragraph being read and turns to its page when it starts on another.
+    /// Marks the paragraph being read and turns to its spread when it starts on another.
     private func highlightSpokenParagraph(_ index: Int) {
         spokenParagraph = index
         renderParagraphHighlight()
         guard let pages else { return }
         let page = pages.index(for: .paragraph(index))
-        if page != pageIndex {
-            showPage(page, turn: PageTurn(forward: page > pageIndex, vertical: false))
+        let targetSpread = alignedSpreadStart(for: page, totalPages: pages.count)
+        if targetSpread != pageIndex {
+            showPage(targetSpread, turn: PageTurn(forward: targetSpread > pageIndex, vertical: false))
         }
     }
 
@@ -1069,7 +1208,10 @@ final class NovelReaderViewController: UIViewController {
         stopAutoTurnTimer()
         syncIdleTimer()
         guard autoReadCPM > 0, !isHUDVisible, !isChapterLoading, let pages else { return }
-        let characters = Double(pages.characterRange(of: pageIndex).length)
+        var characters = Double(pages.characterRange(of: pageIndex).length)
+        if isTwoPageSpread && pageIndex + 1 < pages.count {
+            characters += Double(pages.characterRange(of: pageIndex + 1).length)
+        }
         let seconds = max(4, characters / (Double(autoReadCPM) / 60))
         autoTurnTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -1085,7 +1227,7 @@ final class NovelReaderViewController: UIViewController {
 
     private func autoTurnPage() {
         guard let pages else { return }
-        if pageIndex + 1 < pages.count || hasNextChapter {
+        if pageIndex + spreadPageStep < pages.count || hasNextChapter {
             turnPage(forward: true, vertical: false)
         } else {
             store.settings.readerAutoScrollWPM = 0
@@ -1189,9 +1331,10 @@ final class NovelReaderViewController: UIViewController {
                 panDirection = desiredDir
                 panPeekIsCrossChapter = false
 
+                let step = spreadPageStep
                 if desiredDir == 1 {
-                    if pageIndex + 1 < pages.count {
-                        let nextView = pages.view(for: pageIndex + 1)
+                    if pageIndex + step < pages.count {
+                        let nextView = makeSpreadView(startingAt: pageIndex + step, pages: pages)
                         nextView.frame = pageHost.bounds
                         nextView.transform = .identity
                         nextView.alpha = 1
@@ -1206,7 +1349,7 @@ final class NovelReaderViewController: UIViewController {
                     }
                 } else {
                     if pageIndex > 0 {
-                        let prevView = pages.view(for: pageIndex - 1)
+                        let prevView = makeSpreadView(startingAt: max(0, pageIndex - step), pages: pages)
                         prevView.frame = pageHost.bounds
                         prevView.alpha = 1
                         prevView.transform = CGAffineTransform(translationX: -width, y: 0)
@@ -1287,7 +1430,8 @@ final class NovelReaderViewController: UIViewController {
                         self.transitionToChapter(nextChapter, landing: commitForward ? .first : .last, turn: nil)
                     }
                 } else if let incoming = peek {
-                    let targetIndex = pageIndex + (commitForward ? 1 : -1)
+                    let step = spreadPageStep
+                    let targetIndex = commitForward ? (pageIndex + step) : max(0, pageIndex - step)
                     UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
                         if commitForward {
                             current.transform = CGAffineTransform(translationX: -width, y: 0)
@@ -1306,7 +1450,7 @@ final class NovelReaderViewController: UIViewController {
                         current.transform = .identity
                         incoming.transform = .identity
                         self.pageView = incoming
-                        self.pageIndex = min(max(0, targetIndex), pages.count - 1)
+                        self.pageIndex = self.alignedSpreadStart(for: targetIndex, totalPages: pages.count)
                         self.updateFooterProgressLabel(pagesCount: pages.count)
                         self.saveProgress()
                         self.syncAutoTurnTimer()
@@ -1346,6 +1490,43 @@ final class NovelReaderViewController: UIViewController {
         default:
             break
         }
+    }
+
+    @objc private func handleNextPageKey() {
+        if isHUDVisible { setHUDVisible(false, animated: true) }
+        turnPage(forward: true, vertical: false)
+    }
+
+    @objc private func handlePrevPageKey() {
+        if isHUDVisible { setHUDVisible(false, animated: true) }
+        turnPage(forward: false, vertical: false)
+    }
+
+    @objc private func handleToggleHUDKey() {
+        setHUDVisible(!isHUDVisible, animated: true)
+    }
+
+    @objc private func handleEscapeKey() {
+        if isHUDVisible {
+            setHUDVisible(false, animated: true)
+        } else {
+            didTapBack()
+        }
+    }
+
+    @objc private func handleTrackpadScroll(_ gesture: UIPanGestureRecognizer) {
+        guard gesture.state == .changed || gesture.state == .ended else { return }
+        guard !isHUDVisible, !isChapterLoading else { return }
+        let now = CACurrentMediaTime()
+        guard now - lastTrackpadPageTurnAt >= 0.34 else { return }
+        let translation = gesture.translation(in: view)
+        let dominantX = abs(translation.x) >= abs(translation.y)
+        let delta = dominantX ? translation.x : translation.y
+        guard abs(delta) >= 28 else { return }
+        lastTrackpadPageTurnAt = now
+        gesture.setTranslation(.zero, in: view)
+        let forward = delta < 0
+        turnPage(forward: forward, vertical: !dominantX)
     }
 
     @objc private func brightnessSliderChanged() {
@@ -1561,6 +1742,10 @@ final class NovelReaderViewController: UIViewController {
             self?.setHUDVisible(false, animated: true)
         }
         let nav = UINavigationController(rootViewController: tocVC)
+        if traitCollection.userInterfaceIdiom == .pad {
+            nav.modalPresentationStyle = .formSheet
+            nav.preferredContentSize = CGSize(width: 500, height: 680)
+        }
         if let sheet = nav.sheetPresentationController {
             let tocDetent = UISheetPresentationController.Detent.custom(identifier: .init("novelTOCSheet")) { context in
                 context.maximumDetentValue * 0.72

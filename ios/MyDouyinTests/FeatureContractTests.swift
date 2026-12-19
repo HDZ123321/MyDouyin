@@ -276,6 +276,38 @@ final class FeatureContractTests: XCTestCase {
                      "nothing on disk and no core copy")
     }
 
+    // MARK: - iPad adaptive layout metrics
+
+    @MainActor
+    func testPadLayoutMetricsAndSpreadCalculation() {
+        let phone = NovelReaderViewController.spreadMetrics(for: 390, idiom: .phone)
+        XCTAssertFalse(phone.isTwoPage)
+        XCTAssertEqual(phone.columnWidth, phone.hostWidth)
+
+        let narrowPad = NovelReaderViewController.spreadMetrics(for: 620, idiom: .pad)
+        XCTAssertFalse(narrowPad.isTwoPage)
+        XCTAssertEqual(narrowPad.gutter, 0)
+
+        let widePad = NovelReaderViewController.spreadMetrics(for: 1024, idiom: .pad)
+        XCTAssertTrue(widePad.isTwoPage)
+        XCTAssertGreaterThan(widePad.gutter, 0)
+        XCTAssertLessThanOrEqual(widePad.hostWidth, 1120)
+        XCTAssertEqual(widePad.columnWidth, floor((widePad.hostWidth - widePad.gutter) / 2))
+
+        XCTAssertEqual(ShortFeedViewController.inlineCommentsWidth(for: CGSize(width: 640, height: 900)), 0)
+        let commentsW = ShortFeedViewController.inlineCommentsWidth(for: CGSize(width: 1180, height: 820))
+        XCTAssertGreaterThanOrEqual(commentsW, 350)
+        XCTAssertLessThanOrEqual(commentsW, 400)
+
+        XCTAssertEqual(LongPlayerViewController.sidePanelWidth(for: CGSize(width: 768, height: 1024)), 0)
+        let sideW = LongPlayerViewController.sidePanelWidth(for: CGSize(width: 1194, height: 834))
+        XCTAssertGreaterThanOrEqual(sideW, 336)
+        XCTAssertLessThanOrEqual(sideW, 388)
+
+        XCTAssertEqual(PhotoNoteViewController.readableColumnWidth(for: 402), 402)
+        XCTAssertEqual(PhotoNoteViewController.readableColumnWidth(for: 1194), 760)
+    }
+
     // MARK: - Helpers
 
     override func tearDown() {
