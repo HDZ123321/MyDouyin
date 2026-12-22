@@ -144,8 +144,73 @@ final class ComicReaderViewController: UIViewController {
         }
     }
 
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let commands: [UIKeyCommand] = [
+            UIKeyCommand(title: "下一页", action: #selector(handleNextComicKey), input: UIKeyCommand.inputRightArrow, modifierFlags: []),
+            UIKeyCommand(title: "下一页", action: #selector(handleNextComicKey), input: UIKeyCommand.inputDownArrow, modifierFlags: []),
+            UIKeyCommand(title: "下一页", action: #selector(handleNextComicKey), input: " ", modifierFlags: []),
+            UIKeyCommand(title: "下一页", action: #selector(handleNextComicKey), input: "j", modifierFlags: []),
+            UIKeyCommand(title: "上一页", action: #selector(handlePrevComicKey), input: UIKeyCommand.inputLeftArrow, modifierFlags: []),
+            UIKeyCommand(title: "上一页", action: #selector(handlePrevComicKey), input: UIKeyCommand.inputUpArrow, modifierFlags: []),
+            UIKeyCommand(title: "上一页", action: #selector(handlePrevComicKey), input: "k", modifierFlags: []),
+            UIKeyCommand(title: "上一话", action: #selector(didTapPrevChapter), input: "[", modifierFlags: []),
+            UIKeyCommand(title: "下一话", action: #selector(didTapNextChapter), input: "]", modifierFlags: []),
+            UIKeyCommand(title: "章节目录", action: #selector(didTapTOC), input: "t", modifierFlags: []),
+            UIKeyCommand(title: "显示/隐藏阅读菜单", action: #selector(handleToggleComicHUDKey), input: "m", modifierFlags: []),
+            UIKeyCommand(title: "返回", action: #selector(handleEscapeComicKey), input: UIKeyCommand.inputEscape, modifierFlags: []),
+        ]
+        commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return commands
+    }
+
+    @objc private func handleNextComicKey() {
+        if isHUDVisible { setHUDVisible(false, animated: true) }
+        if readingMode == .webtoon {
+            let step = max(webtoonCollectionView.bounds.height * 0.8, 320)
+            let maxY = max(0, webtoonCollectionView.contentSize.height - webtoonCollectionView.bounds.height)
+            let targetY = min(webtoonCollectionView.contentOffset.y + step, maxY)
+            if targetY > webtoonCollectionView.contentOffset.y + 4 {
+                webtoonCollectionView.setContentOffset(CGPoint(x: 0, y: targetY), animated: true)
+            } else {
+                didTapNextChapter()
+            }
+        } else {
+            turnPage(delta: readingMode == .pagedRTL ? -1 : +1)
+        }
+    }
+
+    @objc private func handlePrevComicKey() {
+        if isHUDVisible { setHUDVisible(false, animated: true) }
+        if readingMode == .webtoon {
+            let step = max(webtoonCollectionView.bounds.height * 0.8, 320)
+            let targetY = max(0, webtoonCollectionView.contentOffset.y - step)
+            if targetY < webtoonCollectionView.contentOffset.y - 4 {
+                webtoonCollectionView.setContentOffset(CGPoint(x: 0, y: targetY), animated: true)
+            } else {
+                didTapPrevChapter()
+            }
+        } else {
+            turnPage(delta: readingMode == .pagedRTL ? +1 : -1)
+        }
+    }
+
+    @objc private func handleToggleComicHUDKey() {
+        setHUDVisible(!isHUDVisible, animated: true)
+    }
+
+    @objc private func handleEscapeComicKey() {
+        if isHUDVisible {
+            setHUDVisible(false, animated: true)
+        } else {
+            didTapBack()
+        }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        becomeFirstResponder()
         store.recordHistory(comic)
     }
 
@@ -436,6 +501,7 @@ final class ComicReaderViewController: UIViewController {
         prevChapterButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
         prevChapterButton.tintColor = .white
         prevChapterButton.addTarget(self, action: #selector(didTapPrevChapter), for: .touchUpInside)
+        prevChapterButton.enablePadPointerInteraction(style: .highlight)
 
         pageSlider.minimumValue = 0
         pageSlider.maximumValue = 1
@@ -448,6 +514,7 @@ final class ComicReaderViewController: UIViewController {
         nextChapterButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
         nextChapterButton.tintColor = .white
         nextChapterButton.addTarget(self, action: #selector(didTapNextChapter), for: .touchUpInside)
+        nextChapterButton.enablePadPointerInteraction(style: .highlight)
 
         navRow.addArrangedSubview(prevChapterButton)
         navRow.addArrangedSubview(pageSlider)
@@ -503,6 +570,10 @@ final class ComicReaderViewController: UIViewController {
         stack.addArrangedSubview(dimmerRow)
         stack.addArrangedSubview(actionsRow)
 
+        let panelMaxWidth = stack.widthAnchor.constraint(lessThanOrEqualToConstant: 680)
+        let panelPreferredWidth = stack.widthAnchor.constraint(equalTo: bottomHUD.widthAnchor, constant: -36)
+        panelPreferredWidth.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
             bottomHUD.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bottomHUD.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -514,8 +585,11 @@ final class ComicReaderViewController: UIViewController {
             bottomHUDBlur.bottomAnchor.constraint(equalTo: bottomHUD.bottomAnchor),
 
             stack.topAnchor.constraint(equalTo: bottomHUD.topAnchor, constant: 14),
-            stack.leadingAnchor.constraint(equalTo: bottomHUD.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: bottomHUD.trailingAnchor, constant: -18),
+            stack.centerXAnchor.constraint(equalTo: bottomHUD.centerXAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: bottomHUD.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: bottomHUD.trailingAnchor, constant: -18),
+            panelPreferredWidth,
+            panelMaxWidth,
             stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
         ])
     }
@@ -908,6 +982,10 @@ final class ComicReaderViewController: UIViewController {
             self?.loadChapter(chapterId: episode.id, startAtLastPage: false)
         }
         let nav = UINavigationController(rootViewController: sheetVC)
+        if traitCollection.userInterfaceIdiom == .pad {
+            nav.modalPresentationStyle = .formSheet
+            nav.preferredContentSize = CGSize(width: 500, height: 680)
+        }
         if let sheet = nav.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true

@@ -59,6 +59,7 @@ final class TweetDetailViewController: UIViewController {
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
+    private var contentWidthConstraint: NSLayoutConstraint?
 
     // Focal author header
     private let authorRow = UIView()
@@ -148,11 +149,37 @@ final class TweetDetailViewController: UIViewController {
         navigationController?.setNavigationBarHidden(false, animated: animated)
     }
 
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard !inputField.isFirstResponder else { return nil }
+        let cmd = UIKeyCommand(title: "返回", action: #selector(handleEscapeShortcut), input: UIKeyCommand.inputEscape, modifierFlags: [])
+        cmd.wantsPriorityOverSystemBehavior = true
+        return [cmd]
+    }
+
+    @objc private func handleEscapeShortcut() {
+        close()
+    }
+
+    static func readableColumnWidth(for containerWidth: CGFloat) -> CGFloat {
+        containerWidth > 760 ? min(containerWidth - 48, 760) : containerWidth
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if let pop = navigationController?.interactivePopGestureRecognizer, pop.delegate !== self {
             previousPopDelegate = pop.delegate
             pop.delegate = self
+        }
+        becomeFirstResponder()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let columnWidth = Self.readableColumnWidth(for: view.bounds.width)
+        if let contentWidthConstraint, abs(contentWidthConstraint.constant - columnWidth) > 0.5 {
+            contentWidthConstraint.constant = columnWidth
         }
     }
 
@@ -192,6 +219,7 @@ final class TweetDetailViewController: UIViewController {
         let backBtn = UIButton(configuration: backCfg)
         backBtn.accessibilityIdentifier = "tweet.back"
         backBtn.accessibilityLabel = isModalRoot ? "关闭" : "返回"
+        backBtn.enablePadPointerInteraction(style: .highlight)
         backBtn.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
 
         var shareCfg = UIButton.Configuration.plain()
@@ -204,6 +232,7 @@ final class TweetDetailViewController: UIViewController {
         let shareBtn = UIButton(configuration: shareCfg)
         shareBtn.accessibilityIdentifier = "tweet.share"
         shareBtn.accessibilityLabel = "分享"
+        shareBtn.enablePadPointerInteraction(style: .highlight)
         shareBtn.addAction(UIAction { [weak self] _ in self?.shareTweet(from: shareBtn) }, for: .touchUpInside)
 
         navigationItem.leftBarButtonItem = UIBarButtonItem(customView: backBtn)
@@ -407,16 +436,20 @@ final class TweetDetailViewController: UIViewController {
         repliesWrapper.addArrangedSubview(repliesFooter)
         contentStack.addArrangedSubview(repliesWrapper)
 
+        let initialWidth = Self.readableColumnWidth(for: max(view.bounds.width, 320))
+        let widthConstraint = contentStack.widthAnchor.constraint(equalToConstant: initialWidth)
+        contentWidthConstraint = widthConstraint
+
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.contentLayoutGuide.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
 
             contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-            contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            contentStack.centerXAnchor.constraint(equalTo: scrollView.contentLayoutGuide.centerXAnchor),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-            contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            widthConstraint,
         ])
     }
 

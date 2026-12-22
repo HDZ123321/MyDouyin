@@ -339,6 +339,7 @@ final class ZhihuArticleViewController: UIViewController {
     private let navAppearance = UINavigationBarAppearance()
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
+    private var contentWidthConstraint: NSLayoutConstraint?
 
     // Question header
     private let headerContainer = UIView()
@@ -425,11 +426,48 @@ final class ZhihuArticleViewController: UIViewController {
         navigationController?.setNavigationBarHidden(false, animated: animated)
     }
 
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let commands: [UIKeyCommand] = [
+            UIKeyCommand(title: "上一回答", action: #selector(handlePrevAnswerShortcut), input: "[", modifierFlags: []),
+            UIKeyCommand(title: "下一回答", action: #selector(handleNextAnswerShortcut), input: "]", modifierFlags: []),
+            UIKeyCommand(title: "返回", action: #selector(handleEscapeShortcut), input: UIKeyCommand.inputEscape, modifierFlags: []),
+        ]
+        commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return commands
+    }
+
+    @objc private func handlePrevAnswerShortcut() {
+        stepAnswer(by: -1)
+    }
+
+    @objc private func handleNextAnswerShortcut() {
+        stepAnswer(by: 1)
+    }
+
+    @objc private func handleEscapeShortcut() {
+        close()
+    }
+
+    static func readableColumnWidth(for containerWidth: CGFloat) -> CGFloat {
+        containerWidth > 760 ? min(containerWidth - 48, 760) : containerWidth
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if let pop = navigationController?.interactivePopGestureRecognizer, pop.delegate !== self {
             previousPopDelegate = pop.delegate
             pop.delegate = self
+        }
+        becomeFirstResponder()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let columnWidth = Self.readableColumnWidth(for: view.bounds.width)
+        if let contentWidthConstraint, abs(contentWidthConstraint.constant - columnWidth) > 0.5 {
+            contentWidthConstraint.constant = columnWidth
         }
     }
 
@@ -463,6 +501,7 @@ final class ZhihuArticleViewController: UIViewController {
         let backBtn = UIButton(configuration: backCfg)
         backBtn.accessibilityIdentifier = "zhihu.back"
         backBtn.accessibilityLabel = isModalRoot ? "关闭" : "返回"
+        backBtn.enablePadPointerInteraction(style: .highlight)
         backBtn.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
 
         var searchCfg = UIButton.Configuration.plain()
@@ -475,6 +514,7 @@ final class ZhihuArticleViewController: UIViewController {
         let searchBtn = UIButton(configuration: searchCfg)
         searchBtn.accessibilityIdentifier = "zhihu.search"
         searchBtn.accessibilityLabel = "搜索"
+        searchBtn.enablePadPointerInteraction(style: .highlight)
         searchBtn.addAction(UIAction { [weak self] _ in self?.openSearch() }, for: .touchUpInside)
 
         var shareCfg = UIButton.Configuration.plain()
@@ -487,6 +527,7 @@ final class ZhihuArticleViewController: UIViewController {
         let shareBtn = UIButton(configuration: shareCfg)
         shareBtn.accessibilityIdentifier = "zhihu.share"
         shareBtn.accessibilityLabel = "分享"
+        shareBtn.enablePadPointerInteraction(style: .highlight)
         shareBtn.addAction(UIAction { [weak self] _ in self?.shareArticle(from: shareBtn) }, for: .touchUpInside)
 
         navigationItem.leftBarButtonItem = UIBarButtonItem(customView: backBtn)
@@ -773,16 +814,20 @@ final class ZhihuArticleViewController: UIViewController {
         buildAnswerPagerBar()
         contentStack.addArrangedSubview(answerPagerBar)
 
+        let initialWidth = Self.readableColumnWidth(for: max(view.bounds.width, 320))
+        let widthConstraint = contentStack.widthAnchor.constraint(equalToConstant: initialWidth)
+        contentWidthConstraint = widthConstraint
+
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.contentLayoutGuide.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
 
             contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-            contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            contentStack.centerXAnchor.constraint(equalTo: scrollView.contentLayoutGuide.centerXAnchor),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-            contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            widthConstraint,
         ])
     }
 

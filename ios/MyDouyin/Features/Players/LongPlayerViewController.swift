@@ -212,6 +212,8 @@ final class LongPlayerViewController: UIViewController {
     private var detailSplitTop: NSLayoutConstraint!
     private var detailSplitWidth: NSLayoutConstraint!
     private let splitDividerView = UIView()
+    private let sidePanelToggleButton = UIButton(type: .system)
+    private var isSidePanelCollapsed = false
 
     struct PortraitStageMetrics: Equatable {
         let collapsedHeight: CGFloat
@@ -488,6 +490,7 @@ final class LongPlayerViewController: UIViewController {
         super.viewDidAppear(animated)
         store.recordHistory(card)
         scheduleAutoHideHUD()
+        becomeFirstResponder()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -556,6 +559,43 @@ final class LongPlayerViewController: UIViewController {
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         traitCollection.userInterfaceIdiom == .phone ? .allButUpsideDown : .all
+    }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        if commentInputField.isFirstResponder { return nil }
+        var commands: [UIKeyCommand] = [
+            UIKeyCommand(title: "播放 / 暂停", action: #selector(handleKeyPlayPause), input: " ", modifierFlags: []),
+            UIKeyCommand(title: "快退 5 秒", action: #selector(handleKeySeekBack), input: UIKeyCommand.inputLeftArrow, modifierFlags: []),
+            UIKeyCommand(title: "快进 5 秒", action: #selector(handleKeySeekForward), input: UIKeyCommand.inputRightArrow, modifierFlags: []),
+            UIKeyCommand(title: "全屏切换", action: #selector(handleKeyToggleFullscreen), input: "f", modifierFlags: []),
+            UIKeyCommand(title: "开关弹幕", action: #selector(handleKeyToggleDanmaku), input: "d", modifierFlags: []),
+            UIKeyCommand(title: "静音切换", action: #selector(handleKeyToggleMute), input: "m", modifierFlags: []),
+            UIKeyCommand(title: "降低倍速", action: #selector(handleKeySpeedDown), input: "[", modifierFlags: []),
+            UIKeyCommand(title: "提高倍速", action: #selector(handleKeySpeedUp), input: "]", modifierFlags: []),
+            UIKeyCommand(title: "上一集", action: #selector(handleKeyPrevEpisode), input: "p", modifierFlags: []),
+            UIKeyCommand(title: "下一集", action: #selector(handleKeyNextEpisode), input: "n", modifierFlags: []),
+            UIKeyCommand(title: "返回 / 退出全屏", action: #selector(handleKeyEscape), input: UIKeyCommand.inputEscape, modifierFlags: []),
+        ]
+        if supportsSidePanelToggle(at: view.bounds.size) {
+            commands.append(UIKeyCommand(title: "显示 / 隐藏右侧详情栏", action: #selector(didTapToggleSidePanel), input: "i", modifierFlags: []))
+            commands.append(UIKeyCommand(title: "显示 / 隐藏右侧详情栏", action: #selector(didTapToggleSidePanel), input: "\\", modifierFlags: .command))
+        }
+        for cmd in commands {
+            cmd.wantsPriorityOverSystemBehavior = true
+        }
+        return commands
+    }
+
+    /// Optimal side-by-side detail width for wide landscape iPad / Mac windows, or 0 when stacked.
+    static func sidePanelWidth(for size: CGSize) -> CGFloat {
+        guard size.width >= 700, size.width > size.height else { return 0 }
+        return min(400, max(320, round(size.width * 0.34)))
+    }
+
+    private func supportsSidePanelToggle(at size: CGSize) -> Bool {
+        stageLayoutMode(for: size) == .landscapeSplit
     }
 
     override var prefersStatusBarHidden: Bool { isFullscreen }
@@ -988,9 +1028,18 @@ final class LongPlayerViewController: UIViewController {
         configurePlainHUDIcon(pipButton, systemName: "pip.enter", size: 16)
         pipButton.addTarget(self, action: #selector(didTapPiP), for: .touchUpInside)
 
+        configurePlainHUDIcon(sidePanelToggleButton, systemName: "sidebar.right", size: 16)
+        sidePanelToggleButton.accessibilityLabel = "收起或展开右侧详情栏"
+        sidePanelToggleButton.isHidden = true
+        sidePanelToggleButton.addTarget(self, action: #selector(didTapToggleSidePanel), for: .touchUpInside)
+
         configurePlainHUDIcon(moreButton, systemName: "ellipsis", size: 16)
         moreButton.showsMenuAsPrimaryAction = true
         rebuildMoreMenu()
+
+        for control in [backButton, liveGridButton, pipButton, sidePanelToggleButton, moreButton] {
+            control.enablePadPointerInteraction(style: .highlight)
+        }
 
         topBar.addArrangedSubview(backButton)
         topBar.addArrangedSubview(stageTitleLabel)
@@ -999,6 +1048,7 @@ final class LongPlayerViewController: UIViewController {
         topBar.addArrangedSubview(liveGridButton)
         topBar.addArrangedSubview(airPlayButton)
         topBar.addArrangedSubview(pipButton)
+        topBar.addArrangedSubview(sidePanelToggleButton)
         topBar.addArrangedSubview(moreButton)
 
         topBarTopConstraint = topBar.topAnchor.constraint(equalTo: hudOverlay.topAnchor, constant: 2)
@@ -1640,7 +1690,7 @@ final class LongPlayerViewController: UIViewController {
     }
 
     private var isCommentFooterSupported: Bool {
-        !isLiveMode && !commentsUnsupported && !isFullscreen
+        !isLiveMode && !commentsUnsupported && !portraitDetailContainer.isHidden
     }
 
     private func refreshInlineCommentFooter() {
@@ -1827,14 +1877,27 @@ final class LongPlayerViewController: UIViewController {
 
     private func applyOrientationLayout(for size: CGSize) {
         let mode = stageLayoutMode(for: size)
+        let canToggleSidePanel = mode == .landscapeSplit
+        let showSplitDetail = canToggleSidePanel && !isSidePanelCollapsed
         let fullscreen = mode == .fullscreen
         let useMultiGrid = useGrid
         let panelWidth = splitPanelWidth(for: size.width)
-        let stageWidth = mode == .landscapeSplit ? max(0, size.width - panelWidth) : size.width
+        let stageWidth = showSplitDetail ? max(0, size.width - panelWidth) : size.width
         let wideControls = stageWidth >= 520
 
-        portraitDetailContainer.isHidden = fullscreen
-        splitDividerView.isHidden = mode != .landscapeSplit
+        portraitDetailContainer.isHidden = fullscreen || (canToggleSidePanel && isSidePanelCollapsed)
+        splitDividerView.isHidden = !showSplitDetail
+        sidePanelToggleButton.isHidden = !canToggleSidePanel
+        if canToggleSidePanel {
+            var toggleCfg = sidePanelToggleButton.configuration
+            toggleCfg?.image = UIImage(
+                systemName: isSidePanelCollapsed ? "sidebar.right" : "sidebar.trailing",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+            )
+            toggleCfg?.baseForegroundColor = isSidePanelCollapsed ? UIColor(white: 1, alpha: 0.72) : accentColor
+            sidePanelToggleButton.configuration = toggleCfg
+            sidePanelToggleButton.accessibilityLabel = isSidePanelCollapsed ? "展开右侧详情栏" : "收起右侧详情栏"
+        }
 
         var fsCfg = fullscreenButton.configuration
         fsCfg?.image = UIImage(
@@ -1915,13 +1978,23 @@ final class LongPlayerViewController: UIViewController {
         case .landscapeSplit:
             syncPortraitCollapseChrome(collapsible: false)
             detailSplitWidth.constant = panelWidth
-            NSLayoutConstraint.activate([
-                stagePortraitTop,
-                stageLandscapeBottom,
-                stageSplitTrailing,
-                detailSplitTop,
-                detailSplitWidth,
-            ])
+            if showSplitDetail {
+                NSLayoutConstraint.activate([
+                    stagePortraitTop,
+                    stageLandscapeBottom,
+                    stageSplitTrailing,
+                    detailSplitTop,
+                    detailSplitWidth,
+                ])
+            } else {
+                NSLayoutConstraint.activate([
+                    stagePortraitTop,
+                    stageLandscapeBottom,
+                    stageFullTrailing,
+                    detailSplitTop,
+                    detailSplitWidth,
+                ])
+            }
         case .portraitStacked:
             updatePortraitStageHeight(for: size, animated: false)
             NSLayoutConstraint.activate([
@@ -4988,6 +5061,94 @@ final class LongPlayerViewController: UIViewController {
         dismiss(animated: true)
     }
 
+    @objc private func didTapToggleSidePanel() {
+        guard supportsSidePanelToggle(at: view.bounds.size) else { return }
+        isSidePanelCollapsed.toggle()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIView.animate(
+            withDuration: 0.28,
+            delay: 0,
+            usingSpringWithDamping: 0.90,
+            initialSpringVelocity: 0.2,
+            options: [.curveEaseInOut, .allowUserInteraction]
+        ) {
+            self.applyOrientationLayout(for: self.view.bounds.size)
+            self.view.layoutIfNeeded()
+        }
+        scheduleAutoHideHUD()
+    }
+
+    // MARK: - iPad External Keyboard Shortcuts
+
+    @objc private func handleKeyPlayPause() {
+        didTapPlayPause()
+    }
+
+    @objc private func handleKeySeekBack() {
+        guard !isLiveMode, totalSeconds > 0 else { return }
+        performDoubleTapSeek(delta: -5)
+    }
+
+    @objc private func handleKeySeekForward() {
+        guard !isLiveMode, totalSeconds > 0 else { return }
+        performDoubleTapSeek(delta: 5)
+    }
+
+    @objc private func handleKeyToggleFullscreen() {
+        didTapFullscreen()
+    }
+
+    @objc private func handleKeyToggleDanmaku() {
+        didTapDanmakuToggle()
+    }
+
+    @objc private func handleKeyToggleMute() {
+        engine.isMuted.toggle()
+        ToastPresenter.show(engine.isMuted ? "已静音" : "已恢复声音", in: self)
+    }
+
+    @objc private func handleKeySpeedDown() {
+        stepPlaybackSpeed(delta: -1)
+    }
+
+    @objc private func handleKeySpeedUp() {
+        stepPlaybackSpeed(delta: 1)
+    }
+
+    private func stepPlaybackSpeed(delta: Int) {
+        guard !isLiveMode else { return }
+        let speeds: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+        let idx = speeds.firstIndex(where: { abs($0 - playbackSpeed) < 0.05 }) ?? 2
+        let next = min(max(0, idx + delta), speeds.count - 1)
+        playbackSpeed = speeds[next]
+        engine.setRate(playbackSpeed)
+        store.settings.defaultSpeed = playbackSpeed
+        refreshControlLabels()
+        ToastPresenter.show("播放倍速：\(formatSpeed(playbackSpeed))", in: self)
+        scheduleAutoHideHUD()
+    }
+
+    @objc private func handleKeyPrevEpisode() {
+        guard !isLiveMode else { return }
+        let episodes = currentEpisodes
+        guard let position = episodes.firstIndex(where: { $0.index == episodeIndex }), episodes.indices.contains(position - 1) else {
+            ToastPresenter.show("已是第一集", in: self)
+            return
+        }
+        let prev = episodes[position - 1]
+        playEpisode(prev.index)
+        ToastPresenter.show("已切换至 \(prev.title)", in: self)
+    }
+
+    @objc private func handleKeyNextEpisode() {
+        guard !isLiveMode else { return }
+        didTapNextEpisode()
+    }
+
+    @objc private func handleKeyEscape() {
+        didTapBack()
+    }
+
     @objc private func didTapRetry() {
         engine.retry()
     }
@@ -5575,6 +5736,10 @@ final class LongPlayerViewController: UIViewController {
                 self?.playEpisode(epIdx)
             }
         )
+        if traitCollection.userInterfaceIdiom == .pad {
+            sheetVC.modalPresentationStyle = .formSheet
+            sheetVC.preferredContentSize = CGSize(width: 520, height: 620)
+        }
         if let sheet = sheetVC.sheetPresentationController {
             sheet.applyCompatCustomDetent(identifier: "longPlayerPicker", fraction: 0.65)
             sheet.prefersGrabberVisible = false
@@ -5760,6 +5925,10 @@ final class LongPlayerViewController: UIViewController {
                 self.rebuildInfoTab()
             }
         )
+        if traitCollection.userInterfaceIdiom == .pad {
+            sheetVC.modalPresentationStyle = .formSheet
+            sheetVC.preferredContentSize = CGSize(width: 520, height: 620)
+        }
         if let sheet = sheetVC.sheetPresentationController {
             sheet.applyCompatCustomDetent(identifier: "longPlayerPicker", fraction: 0.65)
             sheet.prefersGrabberVisible = false

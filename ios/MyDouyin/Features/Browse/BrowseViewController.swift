@@ -699,6 +699,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         browseSidebarButton.configure(symbolName: "sidebar.left", title: nil)
         browseSidebarButton.accessibilityLabel = "显示侧边栏"
         browseSidebarButton.addTarget(self, action: #selector(didTapShowSidebar), for: .touchUpInside)
+        browseSidebarButton.enablePadPointerInteraction(style: .highlight)
 
         let browseLeadingStack = UIStackView(arrangedSubviews: [browseSidebarButton, browseModePill])
         browseLeadingStack.axis = .horizontal
@@ -939,6 +940,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         immersiveSidebarButton.layer.shadowRadius = 3
         immersiveSidebarButton.layer.shadowOffset = CGSize(width: 0, height: 1)
         immersiveSidebarButton.addTarget(self, action: #selector(didTapShowSidebar), for: .touchUpInside)
+        immersiveSidebarButton.enablePadPointerInteraction(style: .highlight)
         immersiveSidebarButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         immersiveSidebarButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
 
@@ -1185,7 +1187,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             return layoutSection
 
         case .shortGrid(let title, _):
-            let columns = width >= 960 ? 4 : (width >= 600 ? 3 : 2)
+            let columns = width >= 1160 ? 5 : (width >= 860 ? 4 : (width >= 580 ? 3 : 2))
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(280)
@@ -1209,7 +1211,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             return layoutSection
 
         case .waterfall(let title, let items):
-            let columns = width >= 960 ? 4 : (width >= 600 ? 3 : 2)
+            let columns = width >= 1160 ? 5 : (width >= 860 ? 4 : (width >= 580 ? 3 : 2))
             let gutter: CGFloat = 8
             let group = Self.waterfallGroup(
                 ratios: items.map(\.coverRatio), columns: columns,
@@ -1273,7 +1275,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             return layoutSection
 
         case .posterGrid(let title, _, _):
-            let columns = width >= 960 ? 5 : (width >= 600 ? 4 : 3)
+            let columns = width >= 1160 ? 6 : (width >= 860 ? 5 : (width >= 580 ? 4 : 3))
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(210)
@@ -1297,7 +1299,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             return layoutSection
 
         case .hongguoCompactRows(let title, _):
-            let columns = width >= 760 ? 2 : 1
+            let columns = width >= 1120 ? 3 : (width >= 720 ? 2 : 1)
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(96)
@@ -1321,8 +1323,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             return layoutSection
 
         case .landscapeGrid(let title, _), .liveGrid(let title, _):
-            // Bilibili-app density: narrow gutters so the two columns of video get the width.
-            let columns = width >= 960 ? 3 : 2
+            // Bilibili-app density: narrow gutters so the columns of video get the width.
+            let columns = width >= 1160 ? 4 : (width >= 760 ? 3 : 2)
             let gutter: CGFloat = 8
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
@@ -1347,7 +1349,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             return layoutSection
 
         case .bookRows(let title, _):
-            let columns = width >= 760 ? 2 : 1
+            let columns = width >= 1120 ? 3 : (width >= 720 ? 2 : 1)
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(122)
@@ -1371,7 +1373,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             return layoutSection
 
         case .audioRows(let title, _):
-            let columns = width >= 760 ? 2 : 1
+            let columns = width >= 1120 ? 3 : (width >= 720 ? 2 : 1)
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(90)
@@ -1395,9 +1397,12 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             return layoutSection
 
         case .tvboxSources, .diskRows:
-            let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(74))
+            let columns = width >= 820 ? 2 : 1
+            let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(74))
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(74))
+            let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            group.interItemSpacing = .fixed(Theme.Space.md)
             let layoutSection = NSCollectionLayoutSection(group: group)
             layoutSection.interGroupSpacing = 10
             layoutSection.contentInsets = NSDirectionalEdgeInsets(

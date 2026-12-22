@@ -231,6 +231,7 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
         sidebarRevealButton.accessibilityLabel = "显示侧边栏"
         sidebarRevealButton.isHidden = true
         sidebarRevealButton.addTarget(self, action: #selector(didTapShowSidebar), for: .touchUpInside)
+        sidebarRevealButton.enablePadPointerInteraction(style: .highlight)
         sidebarRevealButton.translatesAutoresizingMaskIntoConstraints = false
 
         searchPillView.backgroundColor = Theme.surface
@@ -270,6 +271,7 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
         clearButton.isHidden = true
         clearButton.accessibilityLabel = "清空搜索词"
         clearButton.addTarget(self, action: #selector(didTapClear), for: .touchUpInside)
+        clearButton.enablePadPointerInteraction(style: .highlight)
         clearButton.translatesAutoresizingMaskIntoConstraints = false
         searchPillView.addSubview(clearButton)
 
@@ -431,6 +433,7 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
         config.attributedTitle = AttributedString(title, attributes: titleAttributes)
         let button = UIButton(configuration: config)
         button.accessibilityTraits = selected ? [.button, .selected] : .button
+        button.enablePadPointerInteraction(style: .highlight)
         button.addAction(UIAction { [weak self] _ in self?.selectTarget(chipTarget) }, for: .touchUpInside)
         return button
     }
@@ -570,6 +573,7 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
                 let button = UIButton(type: .system)
                 button.accessibilityIdentifier = "search.resultTab.\(tab.rawValue)"
                 button.accessibilityLabel = tab.title
+                button.enablePadPointerInteraction(style: .highlight)
                 button.addAction(UIAction { [weak self] _ in
                     self?.selectResultTab(tab)
                 }, for: .touchUpInside)
@@ -724,12 +728,19 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
             return layoutSection
 
         case .hotTrends, .suggestions:
+            let isHotTrends: Bool
+            if case .hotTrends = section { isHotTrends = true } else { isHotTrends = false }
+            let columns = (isHotTrends && width >= 760) ? 2 : 1
             let itemSize = NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1.0),
+                widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(50)
             )
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
-            let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(50))
+            let group = NSCollectionLayoutGroup.horizontalCompat(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            if columns > 1 {
+                group.interItemSpacing = .fixed(Theme.Space.lg)
+            }
 
             let layoutSection = NSCollectionLayoutSection(group: group)
             layoutSection.interGroupSpacing = 0
@@ -739,7 +750,7 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
                 bottom: Theme.Space.xxl,
                 trailing: inset
             )
-            if case .hotTrends = section {
+            if isHotTrends {
                 layoutSection.boundarySupplementaryItems = [makeHeaderItem(height: 34)]
             }
             return layoutSection
@@ -774,7 +785,7 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
                 return layoutSection
             }
             if presentation == .bookRow {
-                let columns = width >= 760 ? 2 : 1
+                let columns = width >= 1120 ? 3 : (width >= 720 ? 2 : 1)
                 let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(122))
                 let item = NSCollectionLayoutItem(layoutSize: itemSize)
                 let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(122))
@@ -789,7 +800,7 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
             }
 
             if presentation == .audioRow {
-                let columns = width >= 760 ? 2 : 1
+                let columns = width >= 1120 ? 3 : (width >= 720 ? 2 : 1)
                 let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(90))
                 let item = NSCollectionLayoutItem(layoutSize: itemSize)
                 let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(90))
@@ -835,13 +846,13 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
             let estHeight: CGFloat
             switch presentation {
             case .poster:
-                columns = width >= 900 ? 4 : (width >= 600 ? 3 : 2)
+                columns = width >= 1160 ? 5 : (width >= 860 ? 4 : (width >= 580 ? 3 : 2))
                 estHeight = 250
             case .landscape, .liveRoom:
-                columns = width >= 900 ? 3 : 2
+                columns = width >= 1160 ? 4 : (width >= 760 ? 3 : 2)
                 estHeight = 180
             case .shortVideo, .bookRow, .audioRow, .feedRow:
-                columns = width >= 900 ? 4 : (width >= 600 ? 3 : 2)
+                columns = width >= 1160 ? 5 : (width >= 860 ? 4 : (width >= 580 ? 3 : 2))
                 estHeight = 280
             }
 

@@ -147,9 +147,20 @@ final class ShortFeedViewController: UIViewController {
     private var lastAppliedOverlayInsets: OverlayInsets?
 
     private var collectionView: UICollectionView!
+    private var collectionViewTrailingConstraint: NSLayoutConstraint!
     private let selectionFeedback = UISelectionFeedbackGenerator()
     private var dragStartPage: Int = 0
     private var isScrubbingActive = false
+
+    // iPad wide-screen inline comments side panel (splits stage & comments without covering video)
+    private let inlineCommentsContainer = UIView()
+    private let inlineCommentsDivider = UIView()
+    private var inlineCommentsWidthConstraint: NSLayoutConstraint!
+    private var inlineCommentsTrailingConstraint: NSLayoutConstraint!
+    private var embeddedCommentsController: CommentsSheetController?
+    private var embeddedCommentsKey: String = ""
+    private var isInlineCommentsOpen = false
+    private var lastTrackpadPageStepAt: CFTimeInterval = 0
 
     // Pull-to-refresh at index 0 (embedded mode)
     private let pullRefreshThreshold: CGFloat = 68
@@ -260,6 +271,46 @@ final class ShortFeedViewController: UIViewController {
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    /// Width of the iPad inline comments side panel for `size`, or 0 when compact/narrow.
+    static func inlineCommentsWidth(for size: CGSize) -> CGFloat {
+        guard size.width >= 760 else { return 0 }
+        return min(400, max(350, round(size.width * 0.34)))
+    }
+
+    private var supportsInlineComments: Bool {
+        traitCollection.userInterfaceIdiom != .phone && Self.inlineCommentsWidth(for: view.bounds.size) > 0
+    }
+
+    private func isTouchInInlineComments(_ gesture: UIGestureRecognizer) -> Bool {
+        guard isInlineCommentsOpen else { return false }
+        return inlineCommentsContainer.bounds.contains(gesture.location(in: inlineCommentsContainer))
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        if embeddedCommentsController?.isTextInputActive == true { return nil }
+        let commands: [UIKeyCommand] = [
+            UIKeyCommand(title: "上一条视频", action: #selector(handleKeyPrevVideo), input: UIKeyCommand.inputUpArrow, modifierFlags: []),
+            UIKeyCommand(title: "下一条视频", action: #selector(handleKeyNextVideo), input: UIKeyCommand.inputDownArrow, modifierFlags: []),
+            UIKeyCommand(title: "上一条视频", action: #selector(handleKeyPrevVideo), input: "k", modifierFlags: []),
+            UIKeyCommand(title: "下一条视频", action: #selector(handleKeyNextVideo), input: "j", modifierFlags: []),
+            UIKeyCommand(title: "播放 / 暂停", action: #selector(handleKeyPlayPause), input: " ", modifierFlags: []),
+            UIKeyCommand(title: "快退 5 秒", action: #selector(handleKeySeekBack), input: UIKeyCommand.inputLeftArrow, modifierFlags: []),
+            UIKeyCommand(title: "快进 5 秒", action: #selector(handleKeySeekForward), input: UIKeyCommand.inputRightArrow, modifierFlags: []),
+            UIKeyCommand(title: "评论区", action: #selector(handleKeyToggleComments), input: "c", modifierFlags: []),
+            UIKeyCommand(title: "清屏模式", action: #selector(handleKeyToggleCleanScreen), input: "h", modifierFlags: []),
+            UIKeyCommand(title: "开关弹幕", action: #selector(handleKeyToggleDanmaku), input: "d", modifierFlags: []),
+            UIKeyCommand(title: "降低倍速", action: #selector(handleKeySpeedDown), input: "[", modifierFlags: []),
+            UIKeyCommand(title: "提高倍速", action: #selector(handleKeySpeedUp), input: "]", modifierFlags: []),
+            UIKeyCommand(title: "关闭 / 返回", action: #selector(handleKeyEscape), input: UIKeyCommand.inputEscape, modifierFlags: []),
+        ]
+        for cmd in commands {
+            cmd.wantsPriorityOverSystemBehavior = true
+        }
+        return commands
+    }
 
     // MARK: - Public API
 
@@ -457,6 +508,7 @@ final class ShortFeedViewController: UIViewController {
         view.backgroundColor = .black
 
         setupCollectionView()
+        setupInlineCommentsPanel()
         setupTopHUD()
         setupFloatingOverlays()
         setupFeedGestures()
@@ -499,6 +551,9 @@ final class ShortFeedViewController: UIViewController {
             startPlaybackIfVisible()
         }
         syncListenSession()
+        if !embedded {
+            becomeFirstResponder()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -526,6 +581,7 @@ final class ShortFeedViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        syncInlineCommentsGeometryForCurrentBounds()
         guard let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout else { return }
         let targetSize = collectionView.bounds.size
         if targetSize.width > 0 && targetSize.height > 0 {
@@ -691,12 +747,219 @@ final class ShortFeedViewController: UIViewController {
         collectionView.register(ShortFeedCell.self, forCellWithReuseIdentifier: ShortFeedCell.reuseId)
 
         view.addSubview(collectionView)
+        collectionViewTrailingConstraint = collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         NSLayoutConstraint.activate([
             collectionView.topAnchor.constraint(equalTo: view.topAnchor),
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionViewTrailingConstraint,
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+    }
+
+    private func setupInlineCommentsPanel() {
+        inlineCommentsContainer.backgroundColor = Theme.surface
+        inlineCommentsContainer.clipsToBounds = true
+        inlineCommentsContainer.isHidden = true
+        inlineCommentsContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(inlineCommentsContainer)
+
+        inlineCommentsDivider.backgroundColor = UIColor(white: 1.0, alpha: 0.12)
+        inlineCommentsDivider.translatesAutoresizingMaskIntoConstraints = false
+        inlineCommentsContainer.addSubview(inlineCommentsDivider)
+
+        inlineCommentsWidthConstraint = inlineCommentsContainer.widthAnchor.constraint(equalToConstant: 368)
+        inlineCommentsTrailingConstraint = inlineCommentsContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: 368)
+
+        NSLayoutConstraint.activate([
+            inlineCommentsContainer.topAnchor.constraint(equalTo: view.topAnchor),
+            inlineCommentsContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            inlineCommentsTrailingConstraint,
+            inlineCommentsWidthConstraint,
+
+            inlineCommentsDivider.topAnchor.constraint(equalTo: inlineCommentsContainer.topAnchor),
+            inlineCommentsDivider.leadingAnchor.constraint(equalTo: inlineCommentsContainer.leadingAnchor),
+            inlineCommentsDivider.bottomAnchor.constraint(equalTo: inlineCommentsContainer.bottomAnchor),
+            inlineCommentsDivider.widthAnchor.constraint(equalToConstant: 1.0 / max(traitCollection.displayScale, 2.0)),
+        ])
+    }
+
+    private func syncInlineCommentsGeometryForCurrentBounds() {
+        guard isInlineCommentsOpen else { return }
+        let width = Self.inlineCommentsWidth(for: view.bounds.size)
+        guard width > 0 else {
+            closeInlineComments(animated: false)
+            return
+        }
+        if abs(inlineCommentsWidthConstraint.constant - width) > 0.5 {
+            inlineCommentsWidthConstraint.constant = width
+            collectionViewTrailingConstraint.constant = -width
+        }
+    }
+
+    private func openCommentsForPage(_ page: PageItem, toggleIfSame: Bool = false) {
+        let card = page.card
+        let episode: EpisodeItem?
+        let defaultToEpisode: Bool
+        var mix: DouyinMix? = nil
+        switch page {
+        case .dramaBingeEpisode(_, _, let ep, _, _):
+            episode = ep
+            defaultToEpisode = true
+        case .dramaRecommend:
+            if let session = pool.activeEngine?.state.session, session.card.id == card.id,
+               session.episodes.indices.contains(session.currentEpisodeIndex) {
+                episode = session.episodes[session.currentEpisodeIndex]
+            } else if store.usesMockData {
+                episode = EpisodeItem(index: 0, id: "ep-0", title: "第1集", durationSec: max(card.durationSec, 60), isCurrent: true, badge: "")
+            } else {
+                episode = nil
+            }
+            defaultToEpisode = false
+        case .shortVideo:
+            episode = nil
+            defaultToEpisode = false
+            if let session = pool.activeEngine?.state.session, session.card.id == card.id {
+                mix = DouyinMix(session: session)
+            }
+        }
+
+        guard supportsInlineComments else {
+            if let mix {
+                router.openComments(for: card, mix: mix, onPick: { [weak self] episodes, index in
+                    self?.playEpisode(at: index, of: episodes, in: mix)
+                }, from: self)
+            } else {
+                router.openComments(for: card, episode: episode, defaultToEpisode: defaultToEpisode, from: self)
+            }
+            return
+        }
+
+        let targetKey = "\(card.source.rawValue)|\(card.id)|\(episode?.id ?? "")|\(defaultToEpisode)|\(mix?.id ?? "")"
+        if toggleIfSame, isInlineCommentsOpen, embeddedCommentsKey == targetKey {
+            closeInlineComments(animated: true)
+            return
+        }
+        mountInlineComments(
+            card: card,
+            episode: episode,
+            defaultToEpisode: defaultToEpisode,
+            mix: mix,
+            key: targetKey,
+            animated: !isInlineCommentsOpen
+        )
+    }
+
+    private func mountInlineComments(
+        card: MediaCard,
+        episode: EpisodeItem?,
+        defaultToEpisode: Bool,
+        mix: DouyinMix? = nil,
+        key: String,
+        animated: Bool
+    ) {
+        if embeddedCommentsKey != key || embeddedCommentsController == nil {
+            if let old = embeddedCommentsController {
+                old.willMove(toParent: nil)
+                old.view.removeFromSuperview()
+                old.removeFromParent()
+                embeddedCommentsController = nil
+            }
+            let controller = CommentsSheetController(
+                card: card,
+                store: store,
+                episode: episode,
+                defaultToEpisode: defaultToEpisode,
+                mix: mix,
+                onPickEpisode: { [weak self] episodes, index in
+                    guard let self, let mix else { return }
+                    self.playEpisode(at: index, of: episodes, in: mix)
+                }
+            )
+            controller.onClose = { [weak self] in
+                self?.closeInlineComments(animated: true)
+            }
+            addChild(controller)
+            controller.view.translatesAutoresizingMaskIntoConstraints = false
+            inlineCommentsContainer.insertSubview(controller.view, belowSubview: inlineCommentsDivider)
+            NSLayoutConstraint.activate([
+                controller.view.topAnchor.constraint(equalTo: inlineCommentsContainer.safeAreaLayoutGuide.topAnchor),
+                controller.view.leadingAnchor.constraint(equalTo: inlineCommentsContainer.leadingAnchor),
+                controller.view.trailingAnchor.constraint(equalTo: inlineCommentsContainer.trailingAnchor),
+                controller.view.bottomAnchor.constraint(equalTo: inlineCommentsContainer.bottomAnchor),
+            ])
+            controller.didMove(toParent: self)
+            embeddedCommentsController = controller
+            embeddedCommentsKey = key
+        }
+
+        let panelWidth = Self.inlineCommentsWidth(for: view.bounds.size)
+        guard panelWidth > 0 else { return }
+        inlineCommentsWidthConstraint.constant = panelWidth
+        inlineCommentsContainer.isHidden = false
+        view.bringSubviewToFront(inlineCommentsContainer)
+
+        let opening = !isInlineCommentsOpen
+        isInlineCommentsOpen = true
+        if opening {
+            inlineCommentsTrailingConstraint.constant = panelWidth
+            view.layoutIfNeeded()
+        }
+        inlineCommentsTrailingConstraint.constant = 0
+        collectionViewTrailingConstraint.constant = -panelWidth
+
+        let applyLayout = {
+            self.view.layoutIfNeeded()
+        }
+        if animated && view.window != nil {
+            UIView.animate(
+                withDuration: 0.30,
+                delay: 0,
+                usingSpringWithDamping: 0.90,
+                initialSpringVelocity: 0.25,
+                options: [.curveEaseInOut, .allowUserInteraction]
+            ) {
+                applyLayout()
+            }
+        } else {
+            applyLayout()
+        }
+    }
+
+    private func closeInlineComments(animated: Bool) {
+        guard isInlineCommentsOpen || embeddedCommentsController != nil else { return }
+        isInlineCommentsOpen = false
+        let panelWidth = max(inlineCommentsWidthConstraint.constant, 350)
+        inlineCommentsTrailingConstraint.constant = panelWidth
+        collectionViewTrailingConstraint.constant = 0
+
+        let cleanup = {
+            if !self.isInlineCommentsOpen {
+                self.inlineCommentsContainer.isHidden = true
+                if let old = self.embeddedCommentsController {
+                    old.willMove(toParent: nil)
+                    old.view.removeFromSuperview()
+                    old.removeFromParent()
+                    self.embeddedCommentsController = nil
+                }
+                self.embeddedCommentsKey = ""
+            }
+        }
+        if animated && view.window != nil {
+            UIView.animate(
+                withDuration: 0.26,
+                delay: 0,
+                usingSpringWithDamping: 0.92,
+                initialSpringVelocity: 0.15,
+                options: [.curveEaseInOut, .allowUserInteraction]
+            ) {
+                self.view.layoutIfNeeded()
+            } completion: { _ in
+                cleanup()
+            }
+        } else {
+            view.layoutIfNeeded()
+            cleanup()
+        }
     }
 
     private func setupTopHUD() {
@@ -988,17 +1251,26 @@ final class ShortFeedViewController: UIViewController {
         view.addGestureRecognizer(creatorSwipePanGesture)
         collectionView.panGestureRecognizer.require(toFail: creatorSwipePanGesture)
 
+        // iPad trackpad two-finger scroll & external mouse wheel page stepping
+        let scrollWheelPan = UIPanGestureRecognizer(target: self, action: #selector(handleTrackpadScrollPan(_:)))
+        scrollWheelPan.allowedTouchTypes = []
+        scrollWheelPan.allowedScrollTypesMask = .all
+        scrollWheelPan.cancelsTouchesInView = false
+        view.addGestureRecognizer(scrollWheelPan)
+
         if !embedded {
             if let slideBack = slideBackTransition {
                 let pan = slideBack.attachPan(
                     to: self,
                     edgeWidth: 44,
                     allowFullWidth: { [weak self] gesture in
-                        guard let self, !self.embedded, !self.isCleanScreen, !self.isScrubbingActive else { return false }
+                        guard let self, !self.embedded, !self.isCleanScreen, !self.isScrubbingActive,
+                              !self.isTouchInInlineComments(gesture) else { return false }
                         return !self.isPointInBottomScrubberZone(gesture.location(in: self.view))
                     },
                     shouldBegin: { [weak self] gesture in
-                        guard let self, !self.embedded, !self.isCleanScreen, !self.isScrubbingActive else { return false }
+                        guard let self, !self.embedded, !self.isCleanScreen, !self.isScrubbingActive,
+                              !self.isTouchInInlineComments(gesture) else { return false }
                         return !self.isPointInBottomScrubberZone(gesture.location(in: self.view))
                     },
                     onWillDismiss: { [weak self] in
@@ -1598,6 +1870,9 @@ final class ShortFeedViewController: UIViewController {
         }
         onPageChanged?(index)
         startPlaybackIfVisible()
+        if isInlineCommentsOpen, supportsInlineComments, pages.indices.contains(index) {
+            openCommentsForPage(pages[index], toggleIfSame: false)
+        }
     }
 
     // MARK: - Interactions
@@ -1644,6 +1919,109 @@ final class ShortFeedViewController: UIViewController {
     @objc private func didTapExitCleanScreen() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         setCleanScreen(false, showToast: true)
+    }
+
+    // MARK: - iPad External Keyboard & Trackpad Scroll
+
+    @objc private func handleTrackpadScrollPan(_ gesture: UIPanGestureRecognizer) {
+        if isTouchInInlineComments(gesture) { return }
+        guard gesture.state == .changed || gesture.state == .ended else { return }
+        let dy = gesture.translation(in: view).y
+        guard abs(dy) >= 28 else { return }
+        let now = CACurrentMediaTime()
+        guard now - lastTrackpadPageStepAt >= 0.36 else { return }
+        lastTrackpadPageStepAt = now
+        gesture.setTranslation(.zero, in: view)
+        if dy < 0 {
+            handleKeyNextVideo()
+        } else {
+            handleKeyPrevVideo()
+        }
+    }
+
+    @objc private func handleKeyPrevVideo() {
+        guard currentIndex > 0 else {
+            ToastPresenter.show("已经是第一条了", in: self)
+            return
+        }
+        scrollToPage(currentIndex - 1, animated: true)
+    }
+
+    @objc private func handleKeyNextVideo() {
+        let next = currentIndex + 1
+        guard pages.indices.contains(next) else {
+            onNeedMoreItems?()
+            ToastPresenter.show("正在加载更多推荐…", in: self)
+            return
+        }
+        scrollToPage(next, animated: true)
+    }
+
+    @objc private func handleKeyPlayPause() {
+        let nowPaused = !(pausedByIndex[currentIndex] ?? false)
+        setPausedFromRemote(nowPaused)
+    }
+
+    @objc private func handleKeySeekBack() {
+        seekActiveVideo(by: -5)
+    }
+
+    @objc private func handleKeySeekForward() {
+        seekActiveVideo(by: 5)
+    }
+
+    private func seekActiveVideo(by delta: Double) {
+        guard pages.indices.contains(currentIndex), !pages[currentIndex].card.isLive,
+              let engine = pool.activeEngine else { return }
+        let duration = max(engine.state.durationSec, Double(pages[currentIndex].durationSec))
+        let target = min(max(engine.currentSeconds + delta, 0), max(duration, 0))
+        engine.seek(to: target, exact: true)
+        ToastPresenter.show(delta > 0 ? "快进 \(Int(delta)) 秒" : "快退 \(Int(-delta)) 秒", in: self)
+    }
+
+    @objc private func handleKeyToggleComments() {
+        guard pages.indices.contains(currentIndex) else { return }
+        openCommentsForPage(pages[currentIndex], toggleIfSame: true)
+    }
+
+    @objc private func handleKeyToggleCleanScreen() {
+        toggleCleanScreen()
+    }
+
+    @objc private func handleKeyToggleDanmaku() {
+        toggleDanmaku()
+    }
+
+    @objc private func handleKeySpeedDown() {
+        stepFeedSpeed(delta: -1)
+    }
+
+    @objc private func handleKeySpeedUp() {
+        stepFeedSpeed(delta: 1)
+    }
+
+    private func stepFeedSpeed(delta: Int) {
+        guard pages.indices.contains(currentIndex), !pages[currentIndex].card.isLive else { return }
+        let speeds: [Float] = [0.75, 1.0, 1.25, 1.5, 2.0]
+        let current = pool.playbackRate
+        let idx = speeds.firstIndex(where: { abs($0 - current) < 0.03 }) ?? 1
+        let next = speeds[min(max(0, idx + delta), speeds.count - 1)]
+        pool.setPlaybackRate(next)
+        ToastPresenter.show("播放倍速：\(Self.formatSpeed(next))", in: self)
+    }
+
+    @objc private func handleKeyEscape() {
+        if isInlineCommentsOpen {
+            closeInlineComments(animated: true)
+            return
+        }
+        if isCleanScreen {
+            setCleanScreen(false, showToast: true)
+            return
+        }
+        if !embedded {
+            didTapBack()
+        }
     }
 
     @objc private func didTapTopBingePill() {
@@ -2145,6 +2523,10 @@ final class ShortFeedViewController: UIViewController {
             onSeasonsLoaded: { [weak self] in self?.updateBingeSeasons($0) },
             onSelectSeasonEpisode: onPick
         )
+        if traitCollection.userInterfaceIdiom == .pad {
+            sheetVC.modalPresentationStyle = .formSheet
+            sheetVC.preferredContentSize = CGSize(width: 500, height: 640)
+        }
         if let sheet = sheetVC.sheetPresentationController {
             sheet.applyCompatCustomDetent(identifier: "dramaEpisodeSheet", fraction: 0.68)
             sheet.prefersGrabberVisible = false
@@ -2404,30 +2786,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
         }
         cell.onOpenComments = { [weak self] in
             guard let self else { return }
-            switch page {
-            case .dramaBingeEpisode(_, _, let episode, _, _):
-                self.router.openComments(for: card, episode: episode, defaultToEpisode: true, from: self)
-            case .dramaRecommend:
-                let activeEp: EpisodeItem?
-                if let session = self.pool.activeEngine?.state.session, session.card.id == card.id,
-                   session.episodes.indices.contains(session.currentEpisodeIndex) {
-                    activeEp = session.episodes[session.currentEpisodeIndex]
-                } else if self.store.usesMockData {
-                    activeEp = EpisodeItem(index: 0, id: "ep-0", title: "第1集", durationSec: max(card.durationSec, 60), isCurrent: true, badge: "")
-                } else {
-                    activeEp = nil
-                }
-                self.router.openComments(for: card, episode: activeEp, defaultToEpisode: false, from: self)
-            case .shortVideo:
-                guard let session = self.pool.activeEngine?.state.session, session.card.id == card.id,
-                      let mix = DouyinMix(session: session) else {
-                    self.router.openComments(for: card, from: self)
-                    return
-                }
-                self.router.openComments(for: card, mix: mix, onPick: { [weak self] episodes, index in
-                    self?.playEpisode(at: index, of: episodes, in: mix)
-                }, from: self)
-            }
+            self.openCommentsForPage(page, toggleIfSame: true)
         }
         cell.onShare = { [weak self] anchorView in
             self?.presentShareActions(page, from: anchorView)
@@ -3687,7 +4046,8 @@ private final class ShortFeedCell: UICollectionViewCell {
 
         NSLayoutConstraint.activate([
             metaLeadingConstraint,
-            metaStack.trailingAnchor.constraint(equalTo: rightRail.leadingAnchor, constant: -14),
+            metaStack.trailingAnchor.constraint(lessThanOrEqualTo: rightRail.leadingAnchor, constant: -14),
+            metaStack.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
             metaBottomToScrubber,
         ])
     }
