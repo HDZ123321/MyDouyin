@@ -1,0 +1,29 @@
+name: Test Comic Sources
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "plugins/comic/**"
+      - "internal/comic/wnacg_source_test.go"
+
+permissions:
+  contents: read
+
+jobs:
+  test-comic-sources:
+    name: Verify comic sources in Go moejs runtime
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Validate plugins/comic/index.json
+        run: python3 -m json.tool plugins/comic/index.json >/dev/null
+      - name: Run Go comic runtime tests for wnacg.js
+        run: go test -v ./internal/comic -run TestWnacgComicSourceRuntimeContract

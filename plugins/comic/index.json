@@ -1,0 +1,12 @@
+{
+  "name": "MyDouyin 自訂漫源倉庫",
+  "sources": [
+    {
+      "key": "wnacg",
+      "name": "紳士漫畫",
+      "fileName": "wnacg.js",
+      "version": "1.0.0",
+      "description": "紳士漫畫 (wnacg.com) 漫源：支援最新更新、熱度排行、全分類、搜尋排序、標籤跳轉、單本與合集多話閱讀。"
+    }
+  ]
+}
