@@ -107,11 +107,11 @@ document.writeln("var imglist = [{ url: fast_img_host+\"//img5.qy0.ru/data/4168/
 	}
 	t.Cleanup(func() { _ = src.Close() })
 
-	if err := src.UpdateSettings(map[string]any{
-		"domain":       "custom",
-		"customDomain": srv.URL,
-	}); err != nil {
-		t.Fatalf("UpdateSettings: %v", err)
+	if err := src.SetSetting("domain", "custom"); err != nil {
+		t.Fatalf("SetSetting(domain): %v", err)
+	}
+	if err := src.SetSetting("customDomain", srv.URL); err != nil {
+		t.Fatalf("SetSetting(customDomain): %v", err)
 	}
 
 	ctx := context.Background()
