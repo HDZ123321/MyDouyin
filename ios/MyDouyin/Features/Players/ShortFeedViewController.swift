@@ -1963,10 +1963,20 @@ final class ShortFeedViewController: UIViewController {
     }
 
     @objc private func handleKeySeekBack() {
+        if let cell = collectionView.cellForItem(at: IndexPath(item: currentIndex, section: 0)) as? ShortFeedCell,
+           cell.showsPhotos {
+            _ = cell.stepPhoto(by: -1)
+            return
+        }
         seekActiveVideo(by: -5)
     }
 
     @objc private func handleKeySeekForward() {
+        if let cell = collectionView.cellForItem(at: IndexPath(item: currentIndex, section: 0)) as? ShortFeedCell,
+           cell.showsPhotos {
+            _ = cell.stepPhoto(by: 1)
+            return
+        }
         seekActiveVideo(by: 5)
     }
 
@@ -3353,6 +3363,11 @@ private final class ShortFeedCell: UICollectionViewCell {
     func leavePhotos() {
         photoStage.isPlaying = false
         photoStage.restart()
+    }
+
+    @discardableResult
+    func stepPhoto(by delta: Int) -> Bool {
+        photoStage.step(by: delta)
     }
 
     func setBuffering(_ buffering: Bool) {

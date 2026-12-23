@@ -80,6 +80,7 @@ final class MixEpisodesViewController: UIViewController {
         retryButton.configuration?.cornerStyle = .capsule
         retryButton.configuration?.baseBackgroundColor = Theme.accent(for: .douyin)
         retryButton.addAction(UIAction { [weak self] _ in self?.load() }, for: .touchUpInside)
+        retryButton.enablePadPointerInteraction(style: .highlight)
         spinner.hidesWhenStopped = true
         let status = UIStackView(arrangedSubviews: [spinner, errorLabel, retryButton])
         status.axis = .vertical

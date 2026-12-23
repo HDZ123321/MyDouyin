@@ -54,6 +54,7 @@ class DouyinDMPageController: UIViewController {
         actionButton.configuration?.cornerStyle = .capsule
         actionButton.configuration?.baseBackgroundColor = Theme.accent(for: .douyin)
         actionButton.addAction(UIAction { [weak self] _ in self?.didTapStatusAction() }, for: .touchUpInside)
+        actionButton.enablePadPointerInteraction(style: .highlight)
         spinner.hidesWhenStopped = true
         spinner.startAnimating()
         actionButton.isHidden = true
@@ -79,6 +80,31 @@ class DouyinDMPageController: UIViewController {
         center.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(resume), name: UIApplication.willEnterForegroundNotification, object: nil)
         center.addObserver(self, selector: #selector(resume), name: .myDouyinAuthDidChange, object: store)
+    }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        var cmds: [UIKeyCommand] = [
+            UIKeyCommand(title: "刷新私信", action: #selector(handleKeyRefresh), input: "r", modifierFlags: [.command]),
+        ]
+        if (navigationController?.viewControllers.count ?? 0) > 1 || presentingViewController != nil {
+            cmds.append(UIKeyCommand(title: "返回", action: #selector(handleKeyEscape), input: UIKeyCommand.inputEscape, modifierFlags: []))
+        }
+        for cmd in cmds { cmd.wantsPriorityOverSystemBehavior = true }
+        return cmds
+    }
+
+    @objc private func handleKeyRefresh() {
+        Task { await load(refresh: true) }
+    }
+
+    @objc func handleKeyEscape() {
+        if let nav = navigationController, nav.viewControllers.count > 1 {
+            nav.popViewController(animated: true)
+        } else if presentingViewController != nil {
+            dismiss(animated: true)
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -380,6 +406,7 @@ final class DouyinDMThreadViewController: DouyinDMPageController, UITableViewDat
         sendButton.configuration?.cornerStyle = .capsule
         sendButton.configuration?.baseBackgroundColor = Theme.accent(for: .douyin)
         sendButton.addAction(UIAction { [weak self] _ in self?.sendText() }, for: .touchUpInside)
+        sendButton.enablePadPointerInteraction(style: .highlight)
         sendButton.setContentHuggingPriority(.required, for: .horizontal)
         sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -413,6 +440,14 @@ final class DouyinDMThreadViewController: DouyinDMPageController, UITableViewDat
             inputField.heightAnchor.constraint(equalToConstant: 38),
         ])
         refreshSendButton()
+    }
+
+    override func handleKeyEscape() {
+        if inputField.isFirstResponder {
+            inputField.resignFirstResponder()
+            return
+        }
+        super.handleKeyEscape()
     }
 
     override func read(refresh: Bool) async throws {

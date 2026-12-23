@@ -112,6 +112,21 @@ final class ShortPhotoStageView: UIView, UIScrollViewDelegate {
         scheduleTurn()
     }
 
+    /// Manually steps to the previous/next picture (used by iPad keyboard arrows) and holds on it.
+    @discardableResult
+    func step(by delta: Int) -> Bool {
+        guard turnsPictures else { return false }
+        let target = min(max(0, page + delta), urls.count - 1)
+        isHeld = true
+        scheduleTurn()
+        guard target != page else {
+            updateProgress()
+            return false
+        }
+        turn(to: target)
+        return true
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         guard scrollView.frame.size != bounds.size || scrollView.contentSize.width != bounds.width * CGFloat(urls.count) else { return }
