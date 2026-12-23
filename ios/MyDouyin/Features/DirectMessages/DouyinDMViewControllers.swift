@@ -82,7 +82,7 @@ class DouyinDMPageController: UIViewController {
         center.addObserver(self, selector: #selector(resume), name: .myDouyinAuthDidChange, object: store)
     }
 
-    override var canBecomeFirstResponder: Bool { true }
+    override var canBecomeFirstResponder: Bool { traitCollection.userInterfaceIdiom == .pad }
 
     override var keyCommands: [UIKeyCommand]? {
         var cmds: [UIKeyCommand] = [
@@ -119,12 +119,26 @@ class DouyinDMPageController: UIViewController {
         pollTask?.cancel()
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        isOnScreen = false
+        pollTask?.cancel()
+    }
+
+    override func willMove(toParent parent: UIViewController?) {
+        super.willMove(toParent: parent)
+        if parent == nil {
+            isOnScreen = false
+            pollTask?.cancel()
+        }
+    }
+
     @objc private func didEnterBackground() {
         pollTask?.cancel()
     }
 
     @objc private func resume() {
-        guard isOnScreen else { return }
+        guard isOnScreen, viewIfLoaded?.window != nil else { return }
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {

@@ -1310,6 +1310,7 @@ private final class DouyinCommentCell: UITableViewCell {
         imageLoaders.forEach { $0.cancel() }
         replyImageLoaders.forEach { $0.cancel() }
         replyImageLoaders.removeAll()
+        repliesContainerStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         onReply = nil
         onReplyToReply = nil
         onToggleLike = nil
@@ -1536,6 +1537,7 @@ private final class DouyinCommentCell: UITableViewCell {
         // Flat inline replies
         replyImageLoaders.forEach { $0.cancel() }
         replyImageLoaders.removeAll()
+        repliesContainerStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         repliesContainerStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let visibleReplies = isCollapsed ? [] : item.replies
         repliesContainerStack.isHidden = visibleReplies.isEmpty
