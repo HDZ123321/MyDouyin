@@ -240,7 +240,7 @@ final class ComicSourcesViewController: UIViewController {
         }
     }
 
-    private func filteredRepoEntries(for repo: ComicRepoSubscriptionData) -> [ComicRepoSourceEntryData] {
+    private func filteredRepoEntries(for repo: ComicRepoSubscriptionData) -> [ComicRepoSourceData] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return repo.sources.filter { entry in
             if !q.isEmpty {
