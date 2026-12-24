@@ -118,7 +118,10 @@ final class DouyinPhotoPost1388Tests: XCTestCase {
         XCTAssertEqual(feed.currentPageIndex, 1, "listening goes on to the post")
 
         let (stage, _) = try await pictures(in: feed)
-        await waitFor("the post to settle", in: window) { feed.view.bounds.intersects(stage.convert(stage.bounds, to: feed.view)) && self.player(in: feed) != nil }
+        await waitFor("the post to settle", in: window) {
+            let frame = stage.convert(stage.bounds, to: feed.view)
+            return abs(frame.minY) < 1 && frame.height > 0 && self.player(in: feed) != nil
+        }
         XCTAssertNil(listenButton(in: feed), "a post has no 听抖音")
         turn(stage, to: 1)
         soundEnds(in: feed)
