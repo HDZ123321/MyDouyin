@@ -675,7 +675,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         browseHeaderBlurView.translatesAutoresizingMaskIntoConstraints = false
         browseHeaderView.addSubview(browseHeaderBlurView)
 
-        browseHeaderCanvasTint.backgroundColor = Theme.canvas.withAlphaComponent(0.76)
+        browseHeaderCanvasTint.backgroundColor = Theme.LiquidGlass.tintedSurface
         browseHeaderCanvasTint.alpha = 0
         browseHeaderCanvasTint.isUserInteractionEnabled = false
         browseHeaderCanvasTint.translatesAutoresizingMaskIntoConstraints = false
@@ -709,7 +709,10 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         browseTopRow.addSubview(browseLeadingStack)
 
         browseQuickActionButton.addTarget(self, action: #selector(didTapModeQuickAction), for: .touchUpInside)
+        browseQuickActionButton.enablePadPointerInteraction(style: .highlight)
         browseSearchButton.addTarget(self, action: #selector(didTapSearch), for: .touchUpInside)
+        browseSearchButton.enablePadPointerInteraction(style: .highlight)
+        browseModePill.enablePadPointerInteraction(style: .highlight)
 
         browseSearchButton.configure(symbolName: "magnifyingglass", title: nil)
         browseSearchButton.accessibilityLabel = "搜索"
@@ -2740,6 +2743,25 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         }
     }
 
+    override var canBecomeFirstResponder: Bool { traitCollection.userInterfaceIdiom == .pad }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard channels.count > 1 else { return nil }
+        let prev = UIKeyCommand(title: "上一个频道", action: #selector(handleKeyPrevChannel), input: "[", modifierFlags: [.command])
+        let next = UIKeyCommand(title: "下一个频道", action: #selector(handleKeyNextChannel), input: "]", modifierFlags: [.command])
+        prev.wantsPriorityOverSystemBehavior = true
+        next.wantsPriorityOverSystemBehavior = true
+        return [prev, next]
+    }
+
+    @objc private func handleKeyPrevChannel() {
+        stepChannel(by: -1)
+    }
+
+    @objc private func handleKeyNextChannel() {
+        stepChannel(by: 1)
+    }
+
     @objc private func handleBrowseChannelSwipe(_ gesture: UISwipeGestureRecognizer) {
         let list: UIScrollView = inbox?.tableView ?? collectionView
         if list.isDragging {
@@ -3849,7 +3871,7 @@ private final class ChannelTabCell: UICollectionViewCell {
 
 @MainActor
 private final class FloatingModePillButton: UIControl {
-    private let pillBackground = UIView()
+    private let glassView = LiquidGlassSurfaceView(variant: .clearOnMedia, isCapsule: true, interactive: true)
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
     private let accentDot = UIView()
@@ -3859,18 +3881,16 @@ private final class FloatingModePillButton: UIControl {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        backgroundColor = .clear
 
-        pillBackground.applyContinuousCorners(17)
-        pillBackground.layer.borderWidth = 0.5
-        pillBackground.layer.shadowColor = UIColor.black.cgColor
-        pillBackground.layer.shadowRadius = 6
-        pillBackground.layer.shadowOffset = CGSize(width: 0, height: 2)
-        pillBackground.isUserInteractionEnabled = false
-        pillBackground.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(pillBackground)
+        glassView.isUserInteractionEnabled = false
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
+
+        let host = glassView.contentView
 
         iconView.contentMode = .scaleAspectFit
-        iconView.applyContinuousCorners(5.5)
+        iconView.applyContinuousCorners(6)
         iconView.clipsToBounds = true
         iconView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -3885,35 +3905,35 @@ private final class FloatingModePillButton: UIControl {
         chevronView.image = UIImage(systemName: "chevron.down", withConfiguration: chevCfg)
         chevronView.translatesAutoresizingMaskIntoConstraints = false
 
-        pillBackground.addSubview(iconView)
-        pillBackground.addSubview(titleLabel)
-        pillBackground.addSubview(accentDot)
-        pillBackground.addSubview(chevronView)
+        host.addSubview(iconView)
+        host.addSubview(titleLabel)
+        host.addSubview(accentDot)
+        host.addSubview(chevronView)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 34),
+            heightAnchor.constraint(equalToConstant: 36),
 
-            pillBackground.topAnchor.constraint(equalTo: topAnchor),
-            pillBackground.leadingAnchor.constraint(equalTo: leadingAnchor),
-            pillBackground.trailingAnchor.constraint(equalTo: trailingAnchor),
-            pillBackground.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            iconView.leadingAnchor.constraint(equalTo: pillBackground.leadingAnchor, constant: 6),
-            iconView.centerYAnchor.constraint(equalTo: pillBackground.centerYAnchor),
+            iconView.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 6),
+            iconView.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 22),
             iconView.heightAnchor.constraint(equalToConstant: 22),
 
             titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 7),
-            titleLabel.centerYAnchor.constraint(equalTo: pillBackground.centerYAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: host.centerYAnchor),
 
             accentDot.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 5),
-            accentDot.centerYAnchor.constraint(equalTo: pillBackground.centerYAnchor),
+            accentDot.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             accentDot.widthAnchor.constraint(equalToConstant: 5),
             accentDot.heightAnchor.constraint(equalToConstant: 5),
 
             chevronView.leadingAnchor.constraint(equalTo: accentDot.trailingAnchor, constant: 4),
-            chevronView.trailingAnchor.constraint(equalTo: pillBackground.trailingAnchor, constant: -10),
-            chevronView.centerYAnchor.constraint(equalTo: pillBackground.centerYAnchor),
+            chevronView.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -10),
+            chevronView.centerYAnchor.constraint(equalTo: host.centerYAnchor),
         ])
 
         observeUserInterfaceStyleChange { view in
@@ -3932,10 +3952,7 @@ private final class FloatingModePillButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            UIView.animate(withDuration: 0.14) {
-                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.96, y: 0.96) : .identity
-                self.alpha = self.isHighlighted ? 0.82 : 1.0
-            }
+            animateLiquidPress(isHighlighted, dimAlpha: 0.86)
         }
     }
 
@@ -3959,23 +3976,13 @@ private final class FloatingModePillButton: UIControl {
 
     private func applyColors() {
         let p = overlayProgress
-        let solidFill: UIColor = traitCollection.userInterfaceStyle == .dark ? Theme.surfaceElevated : Theme.surface
-        pillBackground.backgroundColor = .blended(
-            from: UIColor(white: 0.06, alpha: 0.28),
-            to: solidFill,
-            progress: p,
-            traits: traitCollection
-        )
-        pillBackground.layer.borderColor = UIColor.blended(
-            from: UIColor(white: 1.0, alpha: 0.16),
-            to: Theme.hairline,
-            progress: p,
-            traits: traitCollection
-        ).cgColor
-        pillBackground.layer.shadowOpacity = Float(0.16 * (1.0 - p))
+        let onHero = p < 0.5
+        glassView.variant = onHero ? .clearOnMedia : .tintedChrome
+        glassView.isImmersiveDark = onHero
+        glassView.showsShadow = onHero
         titleLabel.textColor = .blended(from: .white, to: Theme.textPrimary, progress: p, traits: traitCollection)
         chevronView.tintColor = .blended(
-            from: UIColor(white: 1.0, alpha: 0.80),
+            from: UIColor(white: 1.0, alpha: 0.84),
             to: Theme.textSecondary,
             progress: p,
             traits: traitCollection
@@ -3985,7 +3992,7 @@ private final class FloatingModePillButton: UIControl {
 
 @MainActor
 private final class FloatingHeaderActionButton: UIControl {
-    private let bgView = UIView()
+    private let glassView = LiquidGlassSurfaceView(variant: .clearOnMedia, isCapsule: true, interactive: true)
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
     private let stack = UIStackView()
@@ -3997,15 +4004,13 @@ private final class FloatingHeaderActionButton: UIControl {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        backgroundColor = .clear
 
-        bgView.applyContinuousCorners(17)
-        bgView.layer.borderWidth = 0.5
-        bgView.layer.shadowColor = UIColor.black.cgColor
-        bgView.layer.shadowRadius = 6
-        bgView.layer.shadowOffset = CGSize(width: 0, height: 2)
-        bgView.isUserInteractionEnabled = false
-        bgView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(bgView)
+        glassView.isUserInteractionEnabled = false
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
+
+        let host = glassView.contentView
 
         iconView.contentMode = .scaleAspectFit
         iconView.translatesAutoresizingMaskIntoConstraints = false
@@ -4021,23 +4026,23 @@ private final class FloatingHeaderActionButton: UIControl {
         stack.addArrangedSubview(iconView)
         stack.addArrangedSubview(titleLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        bgView.addSubview(stack)
+        host.addSubview(stack)
 
-        leadingConstraint = stack.leadingAnchor.constraint(equalTo: bgView.leadingAnchor, constant: 8)
-        trailingConstraint = stack.trailingAnchor.constraint(equalTo: bgView.trailingAnchor, constant: -8)
-        minWidthConstraint = widthAnchor.constraint(greaterThanOrEqualToConstant: 34)
+        leadingConstraint = stack.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 8)
+        trailingConstraint = stack.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -8)
+        minWidthConstraint = widthAnchor.constraint(greaterThanOrEqualToConstant: 36)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 34),
+            heightAnchor.constraint(equalToConstant: 36),
             minWidthConstraint,
 
-            bgView.topAnchor.constraint(equalTo: topAnchor),
-            bgView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            bgView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bgView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            stack.centerXAnchor.constraint(equalTo: bgView.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: bgView.centerYAnchor),
+            stack.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             leadingConstraint,
             trailingConstraint,
         ])
@@ -4058,10 +4063,7 @@ private final class FloatingHeaderActionButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            UIView.animate(withDuration: 0.14) {
-                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.94, y: 0.94) : .identity
-                self.alpha = self.isHighlighted ? 0.78 : 1.0
-            }
+            animateLiquidPress(isHighlighted, dimAlpha: 0.84)
         }
     }
 
@@ -4071,8 +4073,8 @@ private final class FloatingHeaderActionButton: UIControl {
         if let title, !title.isEmpty {
             titleLabel.isHidden = false
             titleLabel.text = title
-            leadingConstraint.constant = 11
-            trailingConstraint.constant = -11
+            leadingConstraint.constant = 12
+            trailingConstraint.constant = -12
         } else {
             titleLabel.isHidden = true
             titleLabel.text = nil
@@ -4088,20 +4090,10 @@ private final class FloatingHeaderActionButton: UIControl {
 
     private func applyColors() {
         let p = overlayProgress
-        let solidFill: UIColor = traitCollection.userInterfaceStyle == .dark ? Theme.surfaceElevated : Theme.surface
-        bgView.backgroundColor = .blended(
-            from: UIColor(white: 0.06, alpha: 0.28),
-            to: solidFill,
-            progress: p,
-            traits: traitCollection
-        )
-        bgView.layer.borderColor = UIColor.blended(
-            from: UIColor(white: 1.0, alpha: 0.16),
-            to: Theme.hairline,
-            progress: p,
-            traits: traitCollection
-        ).cgColor
-        bgView.layer.shadowOpacity = Float(0.16 * (1.0 - p))
+        let onHero = p < 0.5
+        glassView.variant = onHero ? .clearOnMedia : .tintedChrome
+        glassView.isImmersiveDark = onHero
+        glassView.showsShadow = onHero
         let ink = UIColor.blended(from: .white, to: Theme.textPrimary, progress: p, traits: traitCollection)
         iconView.tintColor = ink
         titleLabel.textColor = ink
@@ -4112,21 +4104,22 @@ private final class FloatingHeaderActionButton: UIControl {
 
 @MainActor
 private final class ImmersiveModePillButton: UIControl {
-    private let pillBackground = UIView()
+    private let glassView = LiquidGlassSurfaceView(variant: .clearOnMedia, isCapsule: true, interactive: true)
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
     private let chevronView = UIImageView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        backgroundColor = .clear
 
-        pillBackground.backgroundColor = UIColor(white: 0.06, alpha: 0.46)
-        pillBackground.applyContinuousCorners(17)
-        pillBackground.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 2.0)
-        pillBackground.layer.borderColor = UIColor(white: 1.0, alpha: 0.16).cgColor
-        pillBackground.isUserInteractionEnabled = false
-        pillBackground.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(pillBackground)
+        glassView.isImmersiveDark = true
+        glassView.showsShadow = false
+        glassView.isUserInteractionEnabled = false
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
+
+        let host = glassView.contentView
 
         iconView.contentMode = .scaleAspectFit
         iconView.applyContinuousCorners(5.5)
@@ -4143,30 +4136,32 @@ private final class ImmersiveModePillButton: UIControl {
         chevronView.tintColor = UIColor(white: 1.0, alpha: 0.78)
         chevronView.translatesAutoresizingMaskIntoConstraints = false
 
-        pillBackground.addSubview(iconView)
-        pillBackground.addSubview(titleLabel)
-        pillBackground.addSubview(chevronView)
+        host.addSubview(iconView)
+        host.addSubview(titleLabel)
+        host.addSubview(chevronView)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 34),
+            heightAnchor.constraint(equalToConstant: 36),
 
-            pillBackground.topAnchor.constraint(equalTo: topAnchor),
-            pillBackground.leadingAnchor.constraint(equalTo: leadingAnchor),
-            pillBackground.trailingAnchor.constraint(equalTo: trailingAnchor),
-            pillBackground.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            iconView.leadingAnchor.constraint(equalTo: pillBackground.leadingAnchor, constant: 6),
-            iconView.centerYAnchor.constraint(equalTo: pillBackground.centerYAnchor),
+            iconView.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 6),
+            iconView.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 22),
             iconView.heightAnchor.constraint(equalToConstant: 22),
 
             titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
-            titleLabel.centerYAnchor.constraint(equalTo: pillBackground.centerYAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: host.centerYAnchor),
 
             chevronView.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 4),
-            chevronView.trailingAnchor.constraint(equalTo: pillBackground.trailingAnchor, constant: -9),
-            chevronView.centerYAnchor.constraint(equalTo: pillBackground.centerYAnchor),
+            chevronView.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -10),
+            chevronView.centerYAnchor.constraint(equalTo: host.centerYAnchor),
         ])
+
+        enablePadPointerInteraction(style: .highlight)
     }
 
     required init?(coder: NSCoder) {
@@ -4179,10 +4174,7 @@ private final class ImmersiveModePillButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            UIView.animate(withDuration: 0.14) {
-                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.96, y: 0.96) : .identity
-                self.alpha = self.isHighlighted ? 0.80 : 1.0
-            }
+            animateLiquidPress(isHighlighted, dimAlpha: 0.86)
         }
     }
 

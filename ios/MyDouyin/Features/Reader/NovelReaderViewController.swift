@@ -80,8 +80,9 @@ final class NovelReaderViewController: UIViewController {
     private var wasBatteryMonitoringEnabled = false
     private nonisolated(unsafe) var clockTimer: Timer?
 
-    // Floating Top HUD
+    // Floating Top HUD (StyleKit Liquid Glass floating island over solid eye-care canvas)
     private let topHUD = UIView()
+    private let topHUDGlass = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 24, isCapsule: false, interactive: false)
     private let backButton = UIButton(type: .system)
     private let topTitleLabel = UILabel()
     private let ttsButton = UIButton(type: .system)
@@ -91,8 +92,9 @@ final class NovelReaderViewController: UIViewController {
     private let ttsBanner = UIView()
     private let ttsBannerLabel = UILabel()
 
-    // Floating Bottom Control Panel
+    // Floating Bottom Control Panel (StyleKit Liquid Glass transient island)
     private let bottomPanel = UIView()
+    private let bottomPanelGlass = LiquidGlassSurfaceView(variant: .transientSheet, cornerRadius: Theme.LiquidGlass.Radius.sheet, isCapsule: false, interactive: false)
     private let sliderPrevButton = UIButton(type: .system)
     private let chapterSlider = UISlider()
     private let sliderNextButton = UIButton(type: .system)
@@ -446,19 +448,19 @@ final class NovelReaderViewController: UIViewController {
     }
 
     private func setupTopHUD() {
+        topHUD.backgroundColor = .clear
         topHUD.translatesAutoresizingMaskIntoConstraints = false
-        topHUD.layer.shadowColor = UIColor.black.cgColor
-        topHUD.layer.shadowOpacity = 0.08
-        topHUD.layer.shadowRadius = 10
-        topHUD.layer.shadowOffset = CGSize(width: 0, height: 3)
         view.addSubview(topHUD)
+
+        topHUDGlass.translatesAutoresizingMaskIntoConstraints = false
+        topHUD.addSubview(topHUDGlass)
 
         let row = UIStackView()
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = 6
         row.translatesAutoresizingMaskIntoConstraints = false
-        topHUD.addSubview(row)
+        topHUDGlass.contentView.addSubview(row)
 
         configureTopIcon(backButton, symbol: "chevron.backward", action: #selector(didTapBack))
 
@@ -489,18 +491,29 @@ final class NovelReaderViewController: UIViewController {
         ttsBanner.addSubview(ttsBannerLabel)
         view.addSubview(ttsBanner)
 
-        NSLayoutConstraint.activate([
-            topHUD.topAnchor.constraint(equalTo: view.topAnchor),
-            topHUD.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            topHUD.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        let topPreferredWidth = topHUD.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -24)
+        topPreferredWidth.priority = UILayoutPriority(999)
 
-            row.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
-            row.leadingAnchor.constraint(equalTo: topHUD.leadingAnchor, constant: 10),
-            row.trailingAnchor.constraint(equalTo: topHUD.trailingAnchor, constant: -10),
-            row.bottomAnchor.constraint(equalTo: topHUD.bottomAnchor, constant: -8),
+        NSLayoutConstraint.activate([
+            topHUD.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            topHUD.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            topHUD.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            topHUD.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            topHUD.widthAnchor.constraint(lessThanOrEqualToConstant: 720),
+            topPreferredWidth,
+
+            topHUDGlass.topAnchor.constraint(equalTo: topHUD.topAnchor),
+            topHUDGlass.leadingAnchor.constraint(equalTo: topHUD.leadingAnchor),
+            topHUDGlass.trailingAnchor.constraint(equalTo: topHUD.trailingAnchor),
+            topHUDGlass.bottomAnchor.constraint(equalTo: topHUD.bottomAnchor),
+
+            row.topAnchor.constraint(equalTo: topHUDGlass.contentView.topAnchor, constant: 5),
+            row.leadingAnchor.constraint(equalTo: topHUDGlass.contentView.leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: topHUDGlass.contentView.trailingAnchor, constant: -10),
+            row.bottomAnchor.constraint(equalTo: topHUDGlass.contentView.bottomAnchor, constant: -5),
             row.heightAnchor.constraint(equalToConstant: 44),
 
-            ttsBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 54),
+            ttsBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 68),
             ttsBanner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             ttsBanner.widthAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.widthAnchor, constant: -24),
             ttsBannerLabel.topAnchor.constraint(equalTo: ttsBanner.topAnchor, constant: 6),
@@ -511,20 +524,19 @@ final class NovelReaderViewController: UIViewController {
     }
 
     private func setupBottomPanel() {
-        bottomPanel.applyContinuousCorners(Theme.Radius.sheet)
-        bottomPanel.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        bottomPanel.layer.shadowColor = UIColor.black.cgColor
-        bottomPanel.layer.shadowOpacity = 0.16
-        bottomPanel.layer.shadowRadius = 18
-        bottomPanel.layer.shadowOffset = CGSize(width: 0, height: -4)
+        bottomPanel.backgroundColor = .clear
+        bottomPanel.clipsToBounds = false
         bottomPanel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomPanel)
+
+        bottomPanelGlass.translatesAutoresizingMaskIntoConstraints = false
+        bottomPanel.addSubview(bottomPanelGlass)
 
         let panelStack = UIStackView()
         panelStack.axis = .vertical
         panelStack.spacing = 14
         panelStack.translatesAutoresizingMaskIntoConstraints = false
-        bottomPanel.addSubview(panelStack)
+        bottomPanelGlass.contentView.addSubview(panelStack)
 
         // Row 1: Chapter progress slider + preview
         sliderPreviewLabel.font = Theme.Font.tabularMeta(size: 12, weight: .medium)
@@ -649,22 +661,26 @@ final class NovelReaderViewController: UIViewController {
         panelStack.addArrangedSubview(styleRow)
         panelStack.addArrangedSubview(actionsRow)
 
-        let panelMaxWidth = panelStack.widthAnchor.constraint(lessThanOrEqualToConstant: 680)
-        let panelPreferredWidth = panelStack.widthAnchor.constraint(equalTo: bottomPanel.widthAnchor, constant: -40)
-        panelPreferredWidth.priority = UILayoutPriority(999)
+        let bottomPreferredWidth = bottomPanel.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -24)
+        bottomPreferredWidth.priority = UILayoutPriority(999)
 
         NSLayoutConstraint.activate([
-            bottomPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bottomPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bottomPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottomPanel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            bottomPanel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            bottomPanel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            bottomPanel.widthAnchor.constraint(lessThanOrEqualToConstant: 680),
+            bottomPreferredWidth,
+            bottomPanel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
 
-            panelStack.topAnchor.constraint(equalTo: bottomPanel.topAnchor, constant: 16),
-            panelStack.centerXAnchor.constraint(equalTo: bottomPanel.centerXAnchor),
-            panelStack.leadingAnchor.constraint(greaterThanOrEqualTo: bottomPanel.leadingAnchor, constant: 20),
-            panelStack.trailingAnchor.constraint(lessThanOrEqualTo: bottomPanel.trailingAnchor, constant: -20),
-            panelPreferredWidth,
-            panelMaxWidth,
-            panelStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -14),
+            bottomPanelGlass.topAnchor.constraint(equalTo: bottomPanel.topAnchor),
+            bottomPanelGlass.leadingAnchor.constraint(equalTo: bottomPanel.leadingAnchor),
+            bottomPanelGlass.trailingAnchor.constraint(equalTo: bottomPanel.trailingAnchor),
+            bottomPanelGlass.bottomAnchor.constraint(equalTo: bottomPanel.bottomAnchor),
+
+            panelStack.topAnchor.constraint(equalTo: bottomPanelGlass.contentView.topAnchor, constant: 16),
+            panelStack.leadingAnchor.constraint(equalTo: bottomPanelGlass.contentView.leadingAnchor, constant: 20),
+            panelStack.trailingAnchor.constraint(equalTo: bottomPanelGlass.contentView.trailingAnchor, constant: -20),
+            panelStack.bottomAnchor.constraint(equalTo: bottomPanelGlass.contentView.bottomAnchor, constant: -16),
         ])
     }
 
@@ -676,6 +692,9 @@ final class NovelReaderViewController: UIViewController {
         )
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
         button.configuration = cfg
+        button.configurationUpdateHandler = { btn in
+            btn.animateLiquidPress(btn.isHighlighted)
+        }
         button.addTarget(self, action: action, for: .touchUpInside)
         button.enablePadPointerInteraction(style: .highlight)
         NSLayoutConstraint.activate([
@@ -693,15 +712,17 @@ final class NovelReaderViewController: UIViewController {
             attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 14, weight: .semibold)])
         )
         button.configuration = cfg
-        button.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        button.configurationUpdateHandler = { btn in
+            btn.animateLiquidPress(btn.isHighlighted)
+        }
+        button.heightAnchor.constraint(equalToConstant: 38).isActive = true
         button.addTarget(self, action: action, for: .touchUpInside)
         button.enablePadPointerInteraction(style: .highlight)
     }
 
     private func configureBottomActionButton(_ button: UIButton, symbol: String, title: String, action: Selector) {
         var cfg = UIButton.Configuration.filled()
-        cfg.cornerStyle = .fixed
-        cfg.background.cornerRadius = 11
+        cfg.cornerStyle = .capsule
         cfg.image = UIImage(
             systemName: symbol,
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
@@ -713,6 +734,9 @@ final class NovelReaderViewController: UIViewController {
             attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13, weight: .semibold)])
         )
         button.configuration = cfg
+        button.configurationUpdateHandler = { btn in
+            btn.animateLiquidPress(btn.isHighlighted)
+        }
         button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         button.addTarget(self, action: action, for: .touchUpInside)
         button.enablePadPointerInteraction(style: .highlight)
@@ -722,9 +746,11 @@ final class NovelReaderViewController: UIViewController {
 
     private func applyPaperTheme() {
         let colors = Theme.readerColors(for: paperTheme)
-        overrideUserInterfaceStyle = (paperTheme == .oledInk) ? .dark : .light
+        let isDarkPaper = paperTheme == .oledInk
+        overrideUserInterfaceStyle = isDarkPaper ? .dark : .light
         setNeedsStatusBarAppearanceUpdate()
 
+        // Reading canvas remains strictly solid and clean per StyleKit Solid Reading Card rules.
         view.backgroundColor = colors.background
         footerBar.backgroundColor = colors.background
         loadingSpinner.color = colors.inkDim
@@ -732,14 +758,16 @@ final class NovelReaderViewController: UIViewController {
         footerProgressLabel.textColor = colors.inkDim
         footerStatusLabel.textColor = colors.inkDim
 
-        topHUD.backgroundColor = colors.surface.withAlphaComponent(0.96)
+        topHUD.backgroundColor = .clear
+        topHUDGlass.isImmersiveDark = isDarkPaper
         topTitleLabel.textColor = colors.ink
         backButton.tintColor = colors.ink
         ttsButton.tintColor = isTTSActive ? accentColor : colors.ink
         bookmarkButton.tintColor = bookmarkedChapters.contains(currentChapterIndex) ? accentColor : colors.ink
         ttsBanner.backgroundColor = accentColor
 
-        bottomPanel.backgroundColor = colors.surface.withAlphaComponent(0.98)
+        bottomPanel.backgroundColor = .clear
+        bottomPanelGlass.isImmersiveDark = isDarkPaper
         sliderPreviewLabel.textColor = colors.inkDim
         sliderPrevButton.setTitleColor(colors.ink, for: .normal)
         sliderNextButton.setTitleColor(colors.ink, for: .normal)
@@ -1412,12 +1440,25 @@ final class NovelReaderViewController: UIViewController {
         }
         let apply = {
             self.topHUD.alpha = visible ? 1 : 0
-            self.topHUD.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: -16)
+            self.topHUD.transform = (visible || UIAccessibility.isReduceMotionEnabled)
+                ? .identity
+                : CGAffineTransform(translationX: 0, y: -14).scaledBy(x: 0.98, y: 0.98)
             self.bottomPanel.alpha = visible ? 1 : 0
-            self.bottomPanel.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 24)
+            self.bottomPanel.transform = (visible || UIAccessibility.isReduceMotionEnabled)
+                ? .identity
+                : CGAffineTransform(translationX: 0, y: 20).scaledBy(x: 0.98, y: 0.98)
         }
-        if animated {
-            UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut], animations: apply)
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(
+                withDuration: Theme.LiquidGlass.Motion.releaseDuration,
+                delay: 0,
+                usingSpringWithDamping: visible ? Theme.LiquidGlass.Motion.releaseDamping : 0.86,
+                initialSpringVelocity: visible ? Theme.LiquidGlass.Motion.releaseVelocity : 0.2,
+                options: [.allowUserInteraction, .beginFromCurrentState],
+                animations: apply
+            )
+        } else if animated {
+            UIView.animate(withDuration: 0.16, delay: 0, options: [.beginFromCurrentState], animations: apply)
         } else {
             apply()
         }

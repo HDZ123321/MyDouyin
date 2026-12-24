@@ -11,8 +11,8 @@ enum AppPlatformChrome {
     static func configureGlobalAppearances() {
         let navStandard = UINavigationBarAppearance()
         navStandard.configureWithDefaultBackground()
-        navStandard.backgroundColor = Theme.canvas.withAlphaComponent(0.92)
-        navStandard.shadowColor = Theme.hairline
+        navStandard.backgroundColor = Theme.LiquidGlass.tintedSurface
+        navStandard.shadowColor = Theme.LiquidGlass.edgeStroke
         navStandard.titleTextAttributes = [
             .foregroundColor: Theme.textPrimary,
             .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
@@ -36,8 +36,8 @@ enum AppPlatformChrome {
 
         let tabAppearance = UITabBarAppearance()
         tabAppearance.configureWithDefaultBackground()
-        tabAppearance.backgroundColor = Theme.surface.withAlphaComponent(0.94)
-        tabAppearance.shadowColor = Theme.hairline
+        tabAppearance.backgroundColor = Theme.LiquidGlass.tintedSurface
+        tabAppearance.shadowColor = Theme.LiquidGlass.edgeStroke
 
         let normalAttrs: [NSAttributedString.Key: Any] = [
             .foregroundColor: Theme.textSecondary,
@@ -201,7 +201,7 @@ extension AppDelegate {
     }
 
     @objc func myDouyinQuickSearch(_ sender: Any?) {
-        activeMainShell()?.selectTab(.search)
+        activeMainShell()?.openQuickSearch()
     }
 
     @objc func myDouyinToggleSidebar(_ sender: Any?) {

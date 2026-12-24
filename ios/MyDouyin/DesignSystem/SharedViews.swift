@@ -1,9 +1,12 @@
 import UIKit
 
 /// Signature MyDouyin navigation bar pill showing the active mode's official porcelain icon,
-/// name, accent status dot, and disclosure chevron.
+/// name, accent status dot, and disclosure chevron on a StyleKit Liquid Glass capsule.
 @MainActor
 final class ModeSwitcherPill: UIControl {
+    var menuProvider: (() -> UIMenu?)?
+
+    private let glassView = LiquidGlassSurfaceView(variant: .tintedChrome, isCapsule: true, interactive: true)
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
     private let accentDot = UIView()
@@ -19,76 +22,81 @@ final class ModeSwitcherPill: UIControl {
     }
 
     private func setup() {
-        if #available(iOS 26.0, *) {
-            backgroundColor = .clear
-            layer.borderWidth = 0
-        } else {
-            backgroundColor = Theme.surface
-            applyContinuousCorners(18)
-            layer.borderWidth = 1.0 / UIScreen.main.scale
-        }
+        backgroundColor = .clear
+
+        glassView.isUserInteractionEnabled = false
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
 
         iconView.contentMode = .scaleAspectFit
-        iconView.applyContinuousCorners(6)
+        iconView.applyContinuousCorners(7)
         iconView.clipsToBounds = true
+        iconView.isUserInteractionEnabled = false
         iconView.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.textColor = Theme.textPrimary
+        titleLabel.isUserInteractionEnabled = false
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         accentDot.layer.cornerRadius = 3
+        accentDot.isUserInteractionEnabled = false
         accentDot.translatesAutoresizingMaskIntoConstraints = false
 
         let chevronConfig = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
         chevronView.image = UIImage(systemName: "chevron.down", withConfiguration: chevronConfig)
         chevronView.tintColor = Theme.textSecondary
+        chevronView.isUserInteractionEnabled = false
         chevronView.translatesAutoresizingMaskIntoConstraints = false
 
-        addSubview(iconView)
-        addSubview(titleLabel)
-        addSubview(accentDot)
-        addSubview(chevronView)
+        let host = glassView.contentView
+        host.addSubview(iconView)
+        host.addSubview(titleLabel)
+        host.addSubview(accentDot)
+        host.addSubview(chevronView)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 36),
+            heightAnchor.constraint(equalToConstant: 40),
 
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            iconView.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 8),
+            iconView.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 24),
             iconView.heightAnchor.constraint(equalToConstant: 24),
 
             titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
-            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: host.centerYAnchor),
 
             accentDot.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
-            accentDot.centerYAnchor.constraint(equalTo: centerYAnchor),
+            accentDot.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             accentDot.widthAnchor.constraint(equalToConstant: 6),
             accentDot.heightAnchor.constraint(equalToConstant: 6),
 
             chevronView.leadingAnchor.constraint(equalTo: accentDot.trailingAnchor, constant: 5),
-            chevronView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            chevronView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevronView.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -12),
+            chevronView.centerYAnchor.constraint(equalTo: host.centerYAnchor),
         ])
 
-        observeUserInterfaceStyleChange { view in
-            view.updateBorder()
-        }
-        updateBorder()
+        isContextMenuInteractionEnabled = true
         enablePadPointerInteraction(style: .highlight)
     }
 
     override var isHighlighted: Bool {
         didSet {
-            UIView.animate(withDuration: 0.14) {
-                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.97, y: 0.97) : .identity
-                self.alpha = self.isHighlighted ? 0.85 : 1.0
-            }
+            animateLiquidPress(isHighlighted)
         }
     }
 
-    private func updateBorder() {
-        layer.borderColor = Theme.hairline.resolvedColor(with: traitCollection).cgColor
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let menu = menuProvider?() else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
     }
 
     func configure(mode: ModeID) {
@@ -210,6 +218,12 @@ final class FilterChipCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override var isHighlighted: Bool {
+        didSet {
+            contentView.animateLiquidPress(isHighlighted)
+        }
+    }
+
     func configure(title: String, selected: Bool, accent: UIColor, dotColor: UIColor? = nil, inkOnAccent: UIColor = .white) {
         titleLabel.text = title
         if let dotColor {
@@ -225,31 +239,27 @@ final class FilterChipCell: UICollectionViewCell {
             titleLabel.textColor = inkOnAccent
             titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         } else {
-            contentView.backgroundColor = Theme.surface
-            contentView.layer.borderColor = Theme.hairline.resolvedColor(with: traitCollection).cgColor
+            contentView.backgroundColor = Theme.LiquidGlass.tintedSurface
+            contentView.layer.borderColor = Theme.LiquidGlass.edgeStroke.resolvedColor(with: traitCollection).cgColor
             titleLabel.textColor = Theme.textSecondary
             titleLabel.font = .systemFont(ofSize: 14, weight: .medium)
         }
     }
 }
 
-/// Crisp floating toast notification banner anchored near the bottom.
+/// Crisp floating Liquid Glass toast notification banner anchored near the bottom.
 @MainActor
 final class ToastPresenter {
     static func show(_ message: String, in viewController: UIViewController?) {
         guard let window = viewController?.view.window else { return }
-        let pill = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
-        pill.applyContinuousCorners(18)
-        pill.clipsToBounds = true
-        pill.layer.borderWidth = 1.0 / UIScreen.main.scale
-        pill.layer.borderColor = Theme.hairlineStrong.resolvedColor(with: window.traitCollection).cgColor
+        let pill = LiquidGlassSurfaceView(variant: .transientSheet, isCapsule: true, interactive: false)
         pill.translatesAutoresizingMaskIntoConstraints = false
         pill.alpha = 0
-        pill.transform = CGAffineTransform(translationX: 0, y: 12)
+        pill.transform = CGAffineTransform(translationX: 0, y: 14).scaledBy(x: 0.96, y: 0.96)
 
         let label = UILabel()
         label.text = message
-        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.font = .systemFont(ofSize: 13.5, weight: .medium)
         label.textColor = Theme.textPrimary
         label.numberOfLines = 2
         label.textAlignment = .center
@@ -258,23 +268,37 @@ final class ToastPresenter {
 
         window.addSubview(pill)
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: pill.contentView.topAnchor, constant: 10),
-            label.bottomAnchor.constraint(equalTo: pill.contentView.bottomAnchor, constant: -10),
-            label.leadingAnchor.constraint(equalTo: pill.contentView.leadingAnchor, constant: 16),
-            label.trailingAnchor.constraint(equalTo: pill.contentView.trailingAnchor, constant: -16),
+            label.topAnchor.constraint(equalTo: pill.contentView.topAnchor, constant: 11),
+            label.bottomAnchor.constraint(equalTo: pill.contentView.bottomAnchor, constant: -11),
+            label.leadingAnchor.constraint(equalTo: pill.contentView.leadingAnchor, constant: 18),
+            label.trailingAnchor.constraint(equalTo: pill.contentView.trailingAnchor, constant: -18),
 
             pill.centerXAnchor.constraint(equalTo: window.centerXAnchor),
             pill.bottomAnchor.constraint(equalTo: window.safeAreaLayoutGuide.bottomAnchor, constant: -76),
             pill.widthAnchor.constraint(lessThanOrEqualTo: window.widthAnchor, constant: -48),
         ])
 
-        UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut]) {
-            pill.alpha = 1
+        let enterDuration = UIAccessibility.isReduceMotionEnabled ? 0.14 : Theme.LiquidGlass.Motion.releaseDuration
+        if UIAccessibility.isReduceMotionEnabled {
             pill.transform = .identity
+            UIView.animate(withDuration: enterDuration) { pill.alpha = 1 }
+        } else {
+            UIView.animate(
+                withDuration: enterDuration,
+                delay: 0,
+                usingSpringWithDamping: Theme.LiquidGlass.Motion.releaseDamping,
+                initialSpringVelocity: Theme.LiquidGlass.Motion.releaseVelocity,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                pill.alpha = 1
+                pill.transform = .identity
+            }
         }
-        UIView.animate(withDuration: 0.22, delay: 1.8, options: [.curveEaseIn]) {
+        UIView.animate(withDuration: 0.22, delay: 1.85, options: [.curveEaseIn]) {
             pill.alpha = 0
-            pill.transform = CGAffineTransform(translationX: 0, y: 8)
+            if !UIAccessibility.isReduceMotionEnabled {
+                pill.transform = CGAffineTransform(translationX: 0, y: 8).scaledBy(x: 0.98, y: 0.98)
+            }
         } completion: { _ in
             pill.removeFromSuperview()
         }
@@ -316,7 +340,359 @@ final class GradientView: UIView {
     }
 }
 
-// MARK: - iPadOS Trackpad & Mouse Pointer Interaction
+// MARK: - StyleKit Liquid Glass Surface Engine
+
+enum LiquidGlassVariant: Sendable {
+    /// Level 1 clear glass over media, photos, or dark cinema canvases.
+    case clearOnMedia
+    /// Level 2 tinted glass for floating navigation, sidebars, search pills, and audio bars.
+    case tintedChrome
+    /// Level 2 denser tinted glass for transient sheets, menus, and HUD pills.
+    case transientSheet
+}
+
+/// Reusable Liquid Glass container implementing StyleKit's liquid-glass specification:
+/// - Native `UIGlassEffect` optical refraction on iOS / iPadOS 26+ (interactive curvature & rim glint)
+/// - Multi-layer calibrated frosted glass + Salt Mist neutral tint + 1px directional top glint +
+///   curved rim specular highlight + quiet ambient shadow on iOS / iPadOS 15–25
+/// - Automatic high-contrast solid fallback when `UIAccessibility.isReduceTransparencyEnabled` is on
+/// - Independent 2pt Sage Focus ring for iPad hardware keyboard focus
+@MainActor
+final class LiquidGlassSurfaceView: UIView {
+
+    let contentView = UIView()
+
+    var variant: LiquidGlassVariant {
+        didSet {
+            if variant != oldValue {
+                applyMaterial(forceRebuild: true)
+            }
+        }
+    }
+
+    var isCapsule: Bool {
+        didSet {
+            updateCornerConfiguration()
+            setNeedsLayout()
+        }
+    }
+
+    var fixedCornerRadius: CGFloat {
+        didSet {
+            updateCornerConfiguration()
+            setNeedsLayout()
+        }
+    }
+
+    var isFocusRingShown: Bool { isFocusRingVisible }
+    var activeCornerRadius: CGFloat { resolvedCornerRadius }
+
+    var isImmersiveDark: Bool = false {
+        didSet {
+            if isImmersiveDark != oldValue {
+                applyMaterial(forceRebuild: true)
+            }
+        }
+    }
+
+    var showsShadow: Bool = true {
+        didSet { updateShadow() }
+    }
+
+    private let interactive: Bool
+    private let clipContainer = UIView()
+    private let effectView = UIVisualEffectView(effect: nil)
+    private let tintLayerView = UIView()
+    private let rimSpecularLayer = CAGradientLayer()
+    private let topGlintLayer = CALayer()
+    private let focusRingLayer = CAShapeLayer()
+    private var isFocusRingVisible = false
+
+    init(
+        variant: LiquidGlassVariant = .tintedChrome,
+        cornerRadius: CGFloat = Theme.LiquidGlass.Radius.sheet,
+        isCapsule: Bool = false,
+        interactive: Bool = true
+    ) {
+        self.variant = variant
+        self.fixedCornerRadius = cornerRadius
+        self.isCapsule = isCapsule
+        self.interactive = interactive
+        super.init(frame: .zero)
+        setup()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setup() {
+        backgroundColor = .clear
+
+        clipContainer.backgroundColor = .clear
+        clipContainer.clipsToBounds = true
+        clipContainer.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(clipContainer)
+
+        effectView.translatesAutoresizingMaskIntoConstraints = false
+        clipContainer.addSubview(effectView)
+
+        tintLayerView.isUserInteractionEnabled = false
+        tintLayerView.translatesAutoresizingMaskIntoConstraints = false
+        clipContainer.addSubview(tintLayerView)
+
+        // Subtle curved-edge specular sheen along the upper rim; center stays optically flat.
+        rimSpecularLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+        rimSpecularLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
+        rimSpecularLayer.locations = [0.0, 0.22, 0.86, 1.0]
+        clipContainer.layer.addSublayer(rimSpecularLayer)
+
+        // 1px directional glancing top-edge light (no rainbow / neon glow).
+        clipContainer.layer.addSublayer(topGlintLayer)
+
+        contentView.backgroundColor = .clear
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        clipContainer.addSubview(contentView)
+
+        focusRingLayer.fillColor = UIColor.clear.cgColor
+        focusRingLayer.strokeColor = Theme.LiquidGlass.focus.cgColor
+        focusRingLayer.lineWidth = Theme.LiquidGlass.focusRingWidth
+        focusRingLayer.isHidden = true
+        layer.addSublayer(focusRingLayer)
+
+        NSLayoutConstraint.activate([
+            clipContainer.topAnchor.constraint(equalTo: topAnchor),
+            clipContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            clipContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            clipContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            effectView.topAnchor.constraint(equalTo: clipContainer.topAnchor),
+            effectView.leadingAnchor.constraint(equalTo: clipContainer.leadingAnchor),
+            effectView.trailingAnchor.constraint(equalTo: clipContainer.trailingAnchor),
+            effectView.bottomAnchor.constraint(equalTo: clipContainer.bottomAnchor),
+
+            tintLayerView.topAnchor.constraint(equalTo: clipContainer.topAnchor),
+            tintLayerView.leadingAnchor.constraint(equalTo: clipContainer.leadingAnchor),
+            tintLayerView.trailingAnchor.constraint(equalTo: clipContainer.trailingAnchor),
+            tintLayerView.bottomAnchor.constraint(equalTo: clipContainer.bottomAnchor),
+
+            contentView.topAnchor.constraint(equalTo: clipContainer.topAnchor),
+            contentView.leadingAnchor.constraint(equalTo: clipContainer.leadingAnchor),
+            contentView.trailingAnchor.constraint(equalTo: clipContainer.trailingAnchor),
+            contentView.bottomAnchor.constraint(equalTo: clipContainer.bottomAnchor),
+        ])
+
+        observeUserInterfaceStyleChange { view in
+            view.applyMaterial(forceRebuild: false)
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAccessibilityTransparencyChange),
+            name: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+            object: nil
+        )
+        applyMaterial(forceRebuild: true)
+    }
+
+    @objc private func handleAccessibilityTransparencyChange() {
+        applyMaterial(forceRebuild: true)
+    }
+
+    private func updateCornerConfiguration() {
+        if #available(iOS 26.0, *) {
+            effectView.cornerConfiguration = isCapsule
+                ? .capsule()
+                : .uniformCorners(radius: .fixed(fixedCornerRadius))
+        }
+    }
+
+    func setFocusRingVisible(_ visible: Bool) {
+        isFocusRingVisible = visible
+        focusRingLayer.isHidden = !visible
+        if visible {
+            updateFocusRingPath()
+        }
+    }
+
+    private var resolvedCornerRadius: CGFloat {
+        if isCapsule {
+            return bounds.height > 0 ? bounds.height / 2.0 : fixedCornerRadius
+        }
+        return fixedCornerRadius
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let radius = resolvedCornerRadius
+        clipContainer.applyContinuousCorners(radius)
+        if #unavailable(iOS 26.0) {
+            effectView.applyContinuousCorners(radius)
+        }
+
+        let scale = max(traitCollection.displayScale, 2.0)
+        let hairline = 1.0 / scale
+        rimSpecularLayer.frame = clipContainer.bounds
+        let glintInset = min(max(radius * 0.55, 10), max(0, clipContainer.bounds.width * 0.25))
+        topGlintLayer.frame = CGRect(
+            x: glintInset,
+            y: hairline,
+            width: max(0, clipContainer.bounds.width - glintInset * 2),
+            height: hairline
+        )
+
+        if showsShadow, bounds.width > 0, bounds.height > 0 {
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
+        } else {
+            layer.shadowPath = nil
+        }
+
+        if isFocusRingVisible {
+            updateFocusRingPath()
+        }
+    }
+
+    private func updateFocusRingPath() {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let outsetRect = bounds.insetBy(dx: -2, dy: -2)
+        focusRingLayer.frame = bounds
+        focusRingLayer.path = UIBezierPath(roundedRect: outsetRect, cornerRadius: resolvedCornerRadius + 2).cgPath
+    }
+
+    private func applyMaterial(forceRebuild: Bool) {
+        let reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
+        let darkAppearance = isImmersiveDark || traitCollection.userInterfaceStyle == .dark
+        let scale = max(traitCollection.displayScale, 2.0)
+
+        if reduceTransparency {
+            effectView.effect = nil
+            effectView.isHidden = true
+            switch variant {
+            case .clearOnMedia:
+                tintLayerView.backgroundColor = darkAppearance
+                    ? UIColor(hex: 0x1A2428, alpha: 0.96)
+                    : Theme.LiquidGlass.paper
+            case .tintedChrome, .transientSheet:
+                tintLayerView.backgroundColor = darkAppearance
+                    ? UIColor(hex: 0x171D20, alpha: 0.98)
+                    : Theme.surface
+            }
+            rimSpecularLayer.isHidden = true
+            topGlintLayer.isHidden = true
+            clipContainer.layer.borderWidth = 1.0
+            clipContainer.layer.borderColor = Theme.hairlineStrong.resolvedColor(with: traitCollection).cgColor
+            updateShadow()
+            return
+        }
+
+        effectView.isHidden = false
+        let usesNativeGlass: Bool
+        if #available(iOS 26.0, *) {
+            usesNativeGlass = true
+            if forceRebuild || !(effectView.effect is UIGlassEffect) {
+                let glassStyle: UIGlassEffect.Style = (variant == .clearOnMedia) ? .clear : .regular
+                let glass = UIGlassEffect(style: glassStyle)
+                glass.isInteractive = interactive
+                switch variant {
+                case .clearOnMedia:
+                    glass.tintColor = isImmersiveDark
+                        ? Theme.LiquidGlass.clearOnMediaTint
+                        : Theme.LiquidGlass.clearTint
+                case .tintedChrome:
+                    glass.tintColor = isImmersiveDark
+                        ? UIColor(red: 18 / 255, green: 26 / 255, blue: 30 / 255, alpha: 0.62)
+                        : Theme.LiquidGlass.mist.withAlphaComponent(darkAppearance ? 0.10 : 0.42)
+                case .transientSheet:
+                    glass.tintColor = isImmersiveDark
+                        ? UIColor(red: 22 / 255, green: 31 / 255, blue: 36 / 255, alpha: 0.72)
+                        : Theme.LiquidGlass.mist.withAlphaComponent(darkAppearance ? 0.14 : 0.56)
+                }
+                effectView.effect = glass
+            }
+            updateCornerConfiguration()
+            switch variant {
+            case .clearOnMedia:
+                tintLayerView.backgroundColor = isImmersiveDark
+                    ? UIColor(red: 15 / 255, green: 25 / 255, blue: 29 / 255, alpha: 0.24)
+                    : .clear
+            case .tintedChrome:
+                tintLayerView.backgroundColor = isImmersiveDark
+                    ? UIColor(red: 16 / 255, green: 22 / 255, blue: 26 / 255, alpha: 0.44)
+                    : Theme.LiquidGlass.tintedSurface.resolvedColor(with: traitCollection).withAlphaComponent(darkAppearance ? 0.42 : 0.46)
+            case .transientSheet:
+                tintLayerView.backgroundColor = isImmersiveDark
+                    ? UIColor(red: 20 / 255, green: 28 / 255, blue: 32 / 255, alpha: 0.56)
+                    : Theme.LiquidGlass.transientSurface.resolvedColor(with: traitCollection).withAlphaComponent(darkAppearance ? 0.54 : 0.58)
+            }
+        } else {
+            usesNativeGlass = false
+            if forceRebuild || effectView.effect == nil {
+                let blurStyle: UIBlurEffect.Style
+                switch variant {
+                case .clearOnMedia:
+                    blurStyle = darkAppearance ? .systemUltraThinMaterialDark : .systemUltraThinMaterial
+                case .tintedChrome:
+                    blurStyle = darkAppearance ? .systemThinMaterialDark : .systemChromeMaterial
+                case .transientSheet:
+                    blurStyle = darkAppearance ? .systemMaterialDark : .systemChromeMaterial
+                }
+                effectView.effect = UIBlurEffect(style: blurStyle)
+            }
+            switch variant {
+            case .clearOnMedia:
+                tintLayerView.backgroundColor = isImmersiveDark
+                    ? Theme.LiquidGlass.clearOnMediaTint
+                    : Theme.LiquidGlass.clearTint.resolvedColor(with: traitCollection)
+            case .tintedChrome:
+                tintLayerView.backgroundColor = isImmersiveDark
+                    ? UIColor(red: 18 / 255, green: 25 / 255, blue: 29 / 255, alpha: 0.72)
+                    : Theme.LiquidGlass.tintedSurface.resolvedColor(with: traitCollection)
+            case .transientSheet:
+                tintLayerView.backgroundColor = isImmersiveDark
+                    ? UIColor(red: 22 / 255, green: 30 / 255, blue: 35 / 255, alpha: 0.80)
+                    : Theme.LiquidGlass.transientSurface.resolvedColor(with: traitCollection)
+            }
+        }
+
+        rimSpecularLayer.isHidden = usesNativeGlass && variant == .clearOnMedia
+        let topSheenAlpha: CGFloat = darkAppearance ? 0.14 : (usesNativeGlass ? 0.24 : 0.42)
+        let bottomSheenAlpha: CGFloat = darkAppearance ? 0.05 : 0.10
+        rimSpecularLayer.colors = [
+            UIColor(white: 1.0, alpha: topSheenAlpha).cgColor,
+            UIColor.clear.cgColor,
+            UIColor.clear.cgColor,
+            UIColor(white: 1.0, alpha: bottomSheenAlpha).cgColor,
+        ]
+
+        topGlintLayer.isHidden = false
+        let glintColor: UIColor = (variant == .clearOnMedia || isImmersiveDark)
+            ? Theme.LiquidGlass.edgeGlintOnMedia
+            : Theme.LiquidGlass.edgeGlint.resolvedColor(with: traitCollection)
+        topGlintLayer.backgroundColor = glintColor.cgColor
+
+        clipContainer.layer.borderWidth = 1.0 / scale
+        let strokeColor: UIColor = (variant == .clearOnMedia || isImmersiveDark)
+            ? UIColor(white: 1.0, alpha: 0.22)
+            : Theme.LiquidGlass.edgeStroke.resolvedColor(with: traitCollection)
+        clipContainer.layer.borderColor = strokeColor.cgColor
+
+        updateShadow()
+    }
+
+    private func updateShadow() {
+        guard showsShadow else {
+            layer.shadowOpacity = 0
+            return
+        }
+        let isTransient = variant == .transientSheet
+        let color = isTransient ? Theme.LiquidGlass.shadowTransient : Theme.LiquidGlass.shadowFloating
+        layer.shadowColor = color.resolvedColor(with: traitCollection).cgColor
+        layer.shadowOpacity = 1
+        layer.shadowRadius = isTransient ? 24 : 16
+        layer.shadowOffset = CGSize(width: 0, height: isTransient ? 12 : 7)
+    }
+}
+
+// MARK: - iPadOS Trackpad Pointer & Liquid Spring Interactions
 
 enum PadPointerStyleKind: Sendable {
     case highlight
@@ -353,5 +729,68 @@ extension UIView {
     func enablePadPointerInteraction(style: PadPointerStyleKind = .highlight) {
         let delegate: PadPointerInteractionDelegate = style == .lift ? .lift : .highlight
         addInteraction(UIPointerInteraction(delegate: delegate))
+    }
+
+    /// StyleKit Liquid Glass tactile press: 110ms compression to 0.96, 420ms spring recovery.
+    @MainActor
+    func animateLiquidPress(_ pressed: Bool, dimAlpha: CGFloat? = nil) {
+        if UIAccessibility.isReduceMotionEnabled {
+            transform = .identity
+            if let dimAlpha { alpha = pressed ? dimAlpha : 1.0 }
+            return
+        }
+        if pressed {
+            UIView.animate(
+                withDuration: Theme.LiquidGlass.Motion.pressDuration,
+                delay: 0,
+                options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
+            ) {
+                let s = Theme.LiquidGlass.Motion.pressScale
+                self.transform = CGAffineTransform(scaleX: s, y: s)
+                if let dimAlpha { self.alpha = dimAlpha }
+            }
+        } else {
+            UIView.animate(
+                withDuration: Theme.LiquidGlass.Motion.releaseDuration,
+                delay: 0,
+                usingSpringWithDamping: Theme.LiquidGlass.Motion.releaseDamping,
+                initialSpringVelocity: Theme.LiquidGlass.Motion.releaseVelocity,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.transform = .identity
+                if dimAlpha != nil { self.alpha = 1.0 }
+            }
+        }
+    }
+
+    /// StyleKit Liquid Glass horizontal drag stretch with 420ms spring settle.
+    @MainActor
+    func animateLiquidDragStretch(active: Bool) {
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            transform = .identity
+            return
+        }
+        if active {
+            UIView.animate(
+                withDuration: 0.14,
+                delay: 0,
+                options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.transform = CGAffineTransform(
+                    scaleX: Theme.LiquidGlass.Motion.dragStretchX,
+                    y: Theme.LiquidGlass.Motion.dragStretchY
+                )
+            }
+        } else {
+            UIView.animate(
+                withDuration: Theme.LiquidGlass.Motion.releaseDuration,
+                delay: 0,
+                usingSpringWithDamping: Theme.LiquidGlass.Motion.releaseDamping,
+                initialSpringVelocity: Theme.LiquidGlass.Motion.releaseVelocity,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.transform = .identity
+            }
+        }
     }
 }

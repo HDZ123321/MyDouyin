@@ -72,7 +72,7 @@ final class ModeDeckSheetController: UIViewController {
     }
 
     private func setupHeader() {
-        headerContainer.backgroundColor = Theme.canvas
+        headerContainer.backgroundColor = Theme.LiquidGlass.tintedSurface
         headerContainer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerContainer)
 
@@ -152,7 +152,7 @@ final class ModeDeckSheetController: UIViewController {
             quickNavStack.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 12),
             quickNavStack.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: Theme.Space.lg),
             quickNavStack.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -Theme.Space.lg),
-            quickNavStack.heightAnchor.constraint(equalToConstant: 36),
+            quickNavStack.heightAnchor.constraint(equalToConstant: 44),
             quickNavStack.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -12),
 
             headerHairline.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
@@ -165,10 +165,11 @@ final class ModeDeckSheetController: UIViewController {
     private func makeQuickNavButton(tab: AppTab) -> UIButton {
         let button = UIButton(type: .system)
         var config = UIButton.Configuration.filled()
-        config.baseBackgroundColor = Theme.surfaceElevated
+        config.baseBackgroundColor = Theme.LiquidGlass.tintedSurface
         config.baseForegroundColor = Theme.textPrimary
         config.cornerStyle = .capsule
-        config.background.strokeWidth = 0
+        config.background.strokeWidth = 1.0 / max(UIScreen.main.scale, 2.0)
+        config.background.strokeColor = Theme.LiquidGlass.edgeStroke
         config.image = UIImage(
             systemName: tab.symbolName,
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)

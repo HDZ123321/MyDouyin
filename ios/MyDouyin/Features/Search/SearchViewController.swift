@@ -120,7 +120,7 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
     private let headerContainer = UIView()
     private let topSearchRow = UIStackView()
     private let sidebarRevealButton = UIButton(type: .system)
-    private let searchPillView = UIView()
+    private let searchPillView = LiquidGlassSurfaceView(variant: .tintedChrome, isCapsule: true, interactive: true)
     private let searchIconView = UIImageView()
     private let searchTextField = UITextField()
     private let clearButton = UIButton(type: .system)
@@ -212,6 +212,57 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
         }
     }
 
+    override var canBecomeFirstResponder: Bool { traitCollection.userInterfaceIdiom == .pad }
+
+    override var keyCommands: [UIKeyCommand]? {
+        var cmds: [UIKeyCommand] = [
+            UIKeyCommand(title: "聚焦搜索框", action: #selector(handleKeyFocusSearch), input: "f", modifierFlags: [.command]),
+            UIKeyCommand(title: "清空或收起搜索", action: #selector(handleKeyEscape), input: UIKeyCommand.inputEscape, modifierFlags: []),
+        ]
+        if !searchTextField.isFirstResponder, !renderedResultTabs.isEmpty {
+            cmds.append(UIKeyCommand(title: "上一个结果分类", action: #selector(handleKeyPrevResultTab), input: "[", modifierFlags: [.command]))
+            cmds.append(UIKeyCommand(title: "下一个结果分类", action: #selector(handleKeyNextResultTab), input: "]", modifierFlags: [.command]))
+        }
+        for cmd in cmds { cmd.wantsPriorityOverSystemBehavior = true }
+        return cmds
+    }
+
+    func focusSearchField() {
+        loadViewIfNeeded()
+        searchTextField.becomeFirstResponder()
+    }
+
+    @objc private func handleKeyFocusSearch() {
+        searchTextField.becomeFirstResponder()
+    }
+
+    @objc private func handleKeyEscape() {
+        if searchTextField.isFirstResponder {
+            searchTextField.resignFirstResponder()
+        } else if !currentQuery.isEmpty {
+            didTapClear()
+        }
+    }
+
+    @objc private func handleKeyPrevResultTab() {
+        stepResultTab(by: -1)
+    }
+
+    @objc private func handleKeyNextResultTab() {
+        stepResultTab(by: 1)
+    }
+
+    private func stepResultTab(by delta: Int) {
+        guard renderedResultTabs.count > 1,
+              let idx = renderedResultTabs.firstIndex(of: selectedResultTab) else { return }
+        let next = min(max(0, idx + delta), renderedResultTabs.count - 1)
+        guard next != idx else { return }
+        selectedResultTab = renderedResultTabs[next]
+        updateResultTabControls()
+        rebuildSections()
+        updateResultTabIndicatorPosition(animated: true)
+    }
+
     @objc private func didTapShowSidebar() {
         mainShell?.setSidebarCollapsed(false, animated: true)
     }
@@ -226,16 +277,16 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
         let sidebarCfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
         sidebarRevealButton.setImage(UIImage(systemName: "sidebar.left", withConfiguration: sidebarCfg), for: .normal)
         sidebarRevealButton.tintColor = Theme.textPrimary
-        sidebarRevealButton.backgroundColor = Theme.surface
-        sidebarRevealButton.applyContinuousCorners(19)
+        sidebarRevealButton.backgroundColor = Theme.LiquidGlass.tintedSurface
+        sidebarRevealButton.applyContinuousCorners(20)
+        sidebarRevealButton.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 2.0)
+        sidebarRevealButton.layer.borderColor = Theme.LiquidGlass.edgeStroke.resolvedColor(with: traitCollection).cgColor
         sidebarRevealButton.accessibilityLabel = "显示侧边栏"
         sidebarRevealButton.isHidden = true
         sidebarRevealButton.addTarget(self, action: #selector(didTapShowSidebar), for: .touchUpInside)
         sidebarRevealButton.enablePadPointerInteraction(style: .highlight)
         sidebarRevealButton.translatesAutoresizingMaskIntoConstraints = false
 
-        searchPillView.backgroundColor = Theme.surface
-        searchPillView.applyContinuousCorners(21)
         searchPillView.translatesAutoresizingMaskIntoConstraints = false
 
         topSearchRow.axis = .horizontal
@@ -246,24 +297,26 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
         topSearchRow.translatesAutoresizingMaskIntoConstraints = false
         headerContainer.addSubview(topSearchRow)
 
+        let searchHost = searchPillView.contentView
+
         let iconCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
         searchIconView.image = UIImage(systemName: "magnifyingglass", withConfiguration: iconCfg)
         searchIconView.tintColor = Theme.textSecondary
         searchIconView.translatesAutoresizingMaskIntoConstraints = false
-        searchPillView.addSubview(searchIconView)
+        searchHost.addSubview(searchIconView)
 
         searchTextField.font = Theme.Font.body()
         searchTextField.textColor = Theme.textPrimary
         searchTextField.attributedPlaceholder = NSAttributedString(
             string: "搜索视频、短剧、影视、直播、小说与播客",
-            attributes: [.foregroundColor: Theme.textTertiary]
+            attributes: [.foregroundColor: Theme.textSecondary.withAlphaComponent(0.72)]
         )
         searchTextField.returnKeyType = .search
         searchTextField.autocorrectionType = .no
         searchTextField.delegate = self
         searchTextField.addTarget(self, action: #selector(handleTextChanged), for: .editingChanged)
         searchTextField.translatesAutoresizingMaskIntoConstraints = false
-        searchPillView.addSubview(searchTextField)
+        searchHost.addSubview(searchTextField)
 
         let clearCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
         clearButton.setImage(UIImage(systemName: "xmark.circle.fill", withConfiguration: clearCfg), for: .normal)
@@ -273,7 +326,7 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
         clearButton.addTarget(self, action: #selector(didTapClear), for: .touchUpInside)
         clearButton.enablePadPointerInteraction(style: .highlight)
         clearButton.translatesAutoresizingMaskIntoConstraints = false
-        searchPillView.addSubview(clearButton)
+        searchHost.addSubview(clearButton)
 
         platformScroll.showsHorizontalScrollIndicator = false
         platformScroll.alwaysBounceHorizontal = true
@@ -310,34 +363,43 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
 
         let scale = max(traitCollection.displayScale, 2.0)
 
+        let topSearchLeading = topSearchRow.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: Theme.Space.lg)
+        topSearchLeading.priority = .defaultHigh
+        let topSearchTrailing = topSearchRow.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -Theme.Space.lg)
+        topSearchTrailing.priority = .defaultHigh
+
         NSLayoutConstraint.activate([
             headerContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             headerContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             headerContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
             topSearchRow.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: Theme.Space.sm),
-            topSearchRow.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: Theme.Space.lg),
-            topSearchRow.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -Theme.Space.lg),
+            topSearchRow.centerXAnchor.constraint(equalTo: headerContainer.centerXAnchor),
+            topSearchLeading,
+            topSearchTrailing,
+            topSearchRow.leadingAnchor.constraint(greaterThanOrEqualTo: headerContainer.leadingAnchor, constant: Theme.Space.lg),
+            topSearchRow.trailingAnchor.constraint(lessThanOrEqualTo: headerContainer.trailingAnchor, constant: -Theme.Space.lg),
+            topSearchRow.widthAnchor.constraint(lessThanOrEqualToConstant: 780),
 
-            sidebarRevealButton.widthAnchor.constraint(equalToConstant: 38),
-            sidebarRevealButton.heightAnchor.constraint(equalToConstant: 38),
+            sidebarRevealButton.widthAnchor.constraint(equalToConstant: 40),
+            sidebarRevealButton.heightAnchor.constraint(equalToConstant: 40),
 
-            searchPillView.heightAnchor.constraint(equalToConstant: 42),
+            searchPillView.heightAnchor.constraint(equalToConstant: 44),
 
-            searchIconView.leadingAnchor.constraint(equalTo: searchPillView.leadingAnchor, constant: 14),
-            searchIconView.centerYAnchor.constraint(equalTo: searchPillView.centerYAnchor),
+            searchIconView.leadingAnchor.constraint(equalTo: searchHost.leadingAnchor, constant: 15),
+            searchIconView.centerYAnchor.constraint(equalTo: searchHost.centerYAnchor),
             searchIconView.widthAnchor.constraint(equalToConstant: 18),
             searchIconView.heightAnchor.constraint(equalToConstant: 18),
 
             searchTextField.leadingAnchor.constraint(equalTo: searchIconView.trailingAnchor, constant: 8),
             searchTextField.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -2),
-            searchTextField.topAnchor.constraint(equalTo: searchPillView.topAnchor),
-            searchTextField.bottomAnchor.constraint(equalTo: searchPillView.bottomAnchor),
+            searchTextField.topAnchor.constraint(equalTo: searchHost.topAnchor),
+            searchTextField.bottomAnchor.constraint(equalTo: searchHost.bottomAnchor),
 
-            clearButton.trailingAnchor.constraint(equalTo: searchPillView.trailingAnchor, constant: -2),
-            clearButton.centerYAnchor.constraint(equalTo: searchPillView.centerYAnchor),
-            clearButton.widthAnchor.constraint(equalToConstant: 42),
-            clearButton.heightAnchor.constraint(equalToConstant: 42),
+            clearButton.trailingAnchor.constraint(equalTo: searchHost.trailingAnchor, constant: -2),
+            clearButton.centerYAnchor.constraint(equalTo: searchHost.centerYAnchor),
+            clearButton.widthAnchor.constraint(equalToConstant: 44),
+            clearButton.heightAnchor.constraint(equalToConstant: 44),
 
             controls.topAnchor.constraint(equalTo: topSearchRow.bottomAnchor, constant: Theme.Space.sm),
             controls.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
@@ -370,14 +432,10 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
     }
 
     private func updateSearchPillChrome(focused: Bool) {
-        let scale = max(traitCollection.displayScale, 2.0)
-        searchPillView.layer.borderWidth = focused ? 1.5 : (1.0 / scale)
-        if focused {
-            let accent = Theme.accent(for: store.activeMode).resolvedColor(with: traitCollection)
-            searchPillView.layer.borderColor = accent.withAlphaComponent(0.65).cgColor
-        } else {
-            searchPillView.layer.borderColor = Theme.hairlineStrong.resolvedColor(with: traitCollection).cgColor
-        }
+        // StyleKit Liquid Glass: static edge glint + distinct 2px high-contrast Sage Focus outer ring.
+        searchPillView.setFocusRingVisible(focused)
+        searchIconView.tintColor = focused ? Theme.LiquidGlass.focus : Theme.textSecondary
+        sidebarRevealButton.layer.borderColor = Theme.LiquidGlass.edgeStroke.resolvedColor(with: traitCollection).cgColor
     }
 
     /// The platforms the chip row offers: every visible one that searches (built-ins, and plugins

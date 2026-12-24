@@ -4,59 +4,59 @@ import UIKit
 /// adapted for native iOS / iPadOS UIKit contrast, elevation, and dynamic traits.
 enum Theme {
 
-    // MARK: - Dynamic Surfaces
+    // MARK: - Dynamic Surfaces (StyleKit Liquid Glass Paper + Solid Content + Black Hole Dark)
 
     static let canvas = dynamic(
-        light: UIColor(hex: 0xF5F7FB),
+        light: UIColor(hex: 0xF3F2ED),
         dark: UIColor(hex: 0x000000)
     )
 
     static let surface = dynamic(
-        light: UIColor(hex: 0xFFFFFF),
+        light: UIColor(hex: 0xFCFCFA),
         dark: UIColor(hex: 0x15161C)
     )
 
     static let surfaceElevated = dynamic(
-        light: UIColor(hex: 0xEDF1F7),
-        dark: UIColor(hex: 0x1F2028)
+        light: UIColor(hex: 0xE8EFEA),
+        dark: UIColor(hex: 0x1E2127)
     )
 
     static let surfacePopover = dynamic(
-        light: UIColor(hex: 0xFFFFFF),
-        dark: UIColor(hex: 0x1B1C23)
+        light: UIColor(hex: 0xFCFCFA),
+        dark: UIColor(hex: 0x1A1E22)
     )
 
     static let well = dynamic(
-        light: UIColor(hex: 0xE4E7EE),
-        dark: UIColor(hex: 0x181920)
+        light: UIColor(hex: 0xE2E8E5),
+        dark: UIColor(hex: 0x181B20)
     )
 
-    // MARK: - Ink Roles (Strictly 3 roles)
+    // MARK: - Ink Roles (Strictly 3 roles — Graphite Ink on Paper, Luminous White on Dark)
 
     static let textPrimary = dynamic(
-        light: UIColor(red: 17 / 255, green: 20 / 255, blue: 30 / 255, alpha: 0.94),
+        light: UIColor(hex: 0x202929, alpha: 0.96),
         dark: UIColor(white: 1.0, alpha: 0.94)
     )
 
     static let textSecondary = dynamic(
-        light: UIColor(red: 17 / 255, green: 20 / 255, blue: 30 / 255, alpha: 0.58),
-        dark: UIColor(white: 1.0, alpha: 0.58)
+        light: UIColor(hex: 0x202929, alpha: 0.62),
+        dark: UIColor(white: 1.0, alpha: 0.60)
     )
 
     static let textTertiary = dynamic(
-        light: UIColor(red: 17 / 255, green: 20 / 255, blue: 30 / 255, alpha: 0.40),
-        dark: UIColor(white: 1.0, alpha: 0.36)
+        light: UIColor(hex: 0x202929, alpha: 0.42),
+        dark: UIColor(white: 1.0, alpha: 0.38)
     )
 
     // MARK: - Hairlines & Semantic Colors
 
     static let hairline = dynamic(
-        light: UIColor(red: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.08),
-        dark: UIColor(white: 1.0, alpha: 0.10)
+        light: UIColor(red: 32 / 255, green: 41 / 255, blue: 41 / 255, alpha: 0.09),
+        dark: UIColor(white: 1.0, alpha: 0.11)
     )
 
     static let hairlineStrong = dynamic(
-        light: UIColor(red: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.16),
+        light: UIColor(red: 32 / 255, green: 41 / 255, blue: 41 / 255, alpha: 0.17),
         dark: UIColor(white: 1.0, alpha: 0.20)
     )
 
@@ -76,9 +76,84 @@ enum Theme {
     )
 
     static let cardShadowColor = dynamic(
-        light: UIColor(red: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.09),
+        light: UIColor(red: 19 / 255, green: 37 / 255, blue: 41 / 255, alpha: 0.10),
         dark: UIColor.clear
     )
+
+    // MARK: - StyleKit Liquid Glass Tokens (https://www.stylekit.top/api/design/liquid-glass/design.md)
+
+    enum LiquidGlass {
+        static let paper = UIColor(hex: 0xF3F2ED)
+        static let ink = UIColor(hex: 0x202929)
+        static let scene = UIColor(hex: 0x25414A)
+        static let mist = UIColor(hex: 0xE4EFEB)
+        static let glint = UIColor.white
+        static let focus = UIColor(hex: 0x557B79)
+
+        /// Level 1 clear glass tint for floating controls over media or rich scenes.
+        static let clearTint = dynamic(
+            light: UIColor(white: 1.0, alpha: 0.14),
+            dark: UIColor(white: 1.0, alpha: 0.10)
+        )
+
+        /// Clear glass tint specifically over dark video/photo scenes.
+        static let clearOnMediaTint = UIColor(red: 37 / 255, green: 65 / 255, blue: 74 / 255, alpha: 0.28)
+
+        /// Level 2 tinted glass for floating navigation, sidebars, search pills, and short menus.
+        static let tintedSurface = dynamic(
+            light: UIColor(red: 239 / 255, green: 245 / 255, blue: 242 / 255, alpha: 0.84),
+            dark: UIColor(red: 22 / 255, green: 28 / 255, blue: 32 / 255, alpha: 0.80)
+        )
+
+        /// Slightly denser tinted glass for transient sheets, menus, and HUD pills.
+        static let transientSurface = dynamic(
+            light: UIColor(red: 243 / 255, green: 247 / 255, blue: 245 / 255, alpha: 0.90),
+            dark: UIColor(red: 24 / 255, green: 31 / 255, blue: 36 / 255, alpha: 0.88)
+        )
+
+        /// 1px glancing top-edge highlight showing curvature without rainbow/neon artifacts.
+        static let edgeGlint = dynamic(
+            light: UIColor(white: 1.0, alpha: 0.78),
+            dark: UIColor(white: 1.0, alpha: 0.24)
+        )
+
+        static let edgeGlintOnMedia = UIColor(white: 1.0, alpha: 0.42)
+
+        static let edgeStroke = dynamic(
+            light: UIColor(red: 32 / 255, green: 41 / 255, blue: 41 / 255, alpha: 0.10),
+            dark: UIColor(white: 1.0, alpha: 0.16)
+        )
+
+        static let shadowFloating = dynamic(
+            light: UIColor(red: 19 / 255, green: 37 / 255, blue: 41 / 255, alpha: 0.12),
+            dark: UIColor(white: 0.0, alpha: 0.44)
+        )
+
+        static let shadowTransient = dynamic(
+            light: UIColor(red: 19 / 255, green: 37 / 255, blue: 41 / 255, alpha: 0.18),
+            dark: UIColor(white: 0.0, alpha: 0.56)
+        )
+
+        enum Radius {
+            static let card: CGFloat = 22
+            static let floatingSidebar: CGFloat = 26
+            static let sheet: CGFloat = 28
+            static let capsule: CGFloat = 999
+        }
+
+        enum Motion {
+            static let pressDuration: TimeInterval = 0.11
+            static let pressScale: CGFloat = 0.96
+            static let releaseDuration: TimeInterval = 0.42
+            static let releaseDamping: CGFloat = 0.68
+            static let releaseVelocity: CGFloat = 0.45
+            static let dragStretchX: CGFloat = 1.028
+            static let dragStretchY: CGFloat = 0.975
+        }
+
+        static let focusRingWidth: CGFloat = 2.0
+        static let minHitTarget: CGFloat = 44.0
+    }
 
     // MARK: - Per-Mode Brand Accents (contrast-safe in both Light & Dark)
 
@@ -143,8 +218,8 @@ enum Theme {
     enum Radius {
         static let badge: CGFloat = 6
         static let control: CGFloat = 12
-        static let card: CGFloat = 14
-        static let sheet: CGFloat = 20
+        static let card: CGFloat = 16
+        static let sheet: CGFloat = 28
     }
 
     // MARK: - Typography

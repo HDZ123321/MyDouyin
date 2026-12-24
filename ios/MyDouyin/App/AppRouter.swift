@@ -73,12 +73,12 @@ final class AppRouter: AppRouting {
         let vc = ModeDeckSheetController(store: store, router: self)
         if presenter.traitCollection.userInterfaceIdiom == .pad {
             vc.modalPresentationStyle = .formSheet
-            vc.preferredContentSize = CGSize(width: 600, height: 640)
+            vc.preferredContentSize = CGSize(width: 640, height: 680)
         }
         if let sheet = vc.sheetPresentationController {
             sheet.applyCompatCustomDetent(identifier: "modeDeck", fraction: 0.78, maxHeight: 620)
             sheet.prefersGrabberVisible = true
-            sheet.preferredCornerRadius = Theme.Radius.sheet
+            sheet.preferredCornerRadius = Theme.LiquidGlass.Radius.sheet
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false
         }
         presenter.present(vc, animated: true)
@@ -224,7 +224,7 @@ final class AppRouter: AppRouting {
         if let sheet = vc.sheetPresentationController {
             sheet.detents = [.large()]
             sheet.prefersGrabberVisible = true
-            sheet.preferredCornerRadius = 24
+            sheet.preferredCornerRadius = Theme.LiquidGlass.Radius.sheet
         }
         presenter.present(vc, animated: true)
     }

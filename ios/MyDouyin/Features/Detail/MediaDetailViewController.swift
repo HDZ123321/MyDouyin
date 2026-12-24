@@ -203,6 +203,10 @@ final class MediaDetailViewController: UIViewController {
         traitCollection.horizontalSizeClass == .regular ? 460 : 420
     }
 
+    static func readableColumnWidth(for viewportWidth: CGFloat) -> CGFloat {
+        viewportWidth > 960 ? 920 : viewportWidth
+    }
+
     // MARK: - Views
 
     private let scrollView = UIScrollView()
@@ -210,7 +214,7 @@ final class MediaDetailViewController: UIViewController {
 
     // Scroll-activated frosted nav bar & title (completely transparent at rest)
     private let navTopScrimView = UIView()
-    private let navBlurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let navBlurView = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 0, isCapsule: false, interactive: false)
     private let navTintOverlayView = UIView()
     private let navHairlineView = UIView()
     private let navTitleContainer = UIView()
@@ -484,6 +488,9 @@ final class MediaDetailViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if traitCollection.userInterfaceIdiom == .pad {
+            becomeFirstResponder()
+        }
         if let nav = navigationController, nav.viewControllers.count > 1,
            let pop = nav.interactivePopGestureRecognizer {
             pop.isEnabled = true
@@ -492,6 +499,25 @@ final class MediaDetailViewController: UIViewController {
                 pop.delegate = self
             }
         }
+    }
+
+    override var canBecomeFirstResponder: Bool {
+        traitCollection.userInterfaceIdiom == .pad
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        var commands: [UIKeyCommand] = [
+            UIKeyCommand(title: "返回", action: #selector(didTapBack), input: UIKeyCommand.inputEscape, modifierFlags: []),
+            UIKeyCommand(title: "刷新详情目录", action: #selector(didTapRefreshCatalog), input: "r", modifierFlags: .command),
+            UIKeyCommand(title: "收藏 / 加入书架", action: #selector(didTapCollect), input: "d", modifierFlags: .command),
+            UIKeyCommand(title: "查看评论", action: #selector(didTapComments), input: "c", modifierFlags: []),
+        ]
+        if !isPost {
+            commands.append(UIKeyCommand(title: "播放 / 阅读", action: #selector(didTapPrimaryAction), input: " ", modifierFlags: []))
+            commands.append(UIKeyCommand(title: "播放 / 阅读", action: #selector(didTapPrimaryAction), input: "\r", modifierFlags: []))
+        }
+        commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return commands
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -766,7 +792,9 @@ final class MediaDetailViewController: UIViewController {
         navTopScrimView.alpha = 0
         view.addSubview(navTopScrimView)
 
-        navBlurView.alpha = 0.88
+        navBlurView.isImmersiveDark = true
+        navBlurView.showsShadow = false
+        navBlurView.alpha = 0.94
         navBlurView.translatesAutoresizingMaskIntoConstraints = false
         navTopScrimView.addSubview(navBlurView)
 
@@ -972,6 +1000,10 @@ final class MediaDetailViewController: UIViewController {
         primaryActionButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
         primaryActionButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         primaryActionButton.addTarget(self, action: #selector(didTapPrimaryAction), for: .touchUpInside)
+        primaryActionButton.enablePadPointerInteraction(style: .lift)
+        primaryActionButton.configurationUpdateHandler = { button in
+            button.animateLiquidPress(button.isHighlighted)
+        }
         primaryActionButton.translatesAutoresizingMaskIntoConstraints = false
         primaryActionButton.isHidden = isPost
 
@@ -1020,6 +1052,9 @@ final class MediaDetailViewController: UIViewController {
         heroStageMinHeightConstraint = minHeight
         heroArtworkTopConstraint = artworkTop
 
+        let heroPreferredWidth = heroOverlayStack.widthAnchor.constraint(equalTo: heroStageView.widthAnchor, constant: -40)
+        heroPreferredWidth.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
             exactHeight,
             minHeight,
@@ -1046,8 +1081,11 @@ final class MediaDetailViewController: UIViewController {
             heroBottomDissolveView.heightAnchor.constraint(equalToConstant: 240),
 
             heroOverlayStack.topAnchor.constraint(greaterThanOrEqualTo: heroStageView.topAnchor, constant: 120),
-            heroOverlayStack.leadingAnchor.constraint(equalTo: heroStageView.leadingAnchor, constant: 20),
-            heroOverlayStack.trailingAnchor.constraint(equalTo: heroStageView.trailingAnchor, constant: -20),
+            heroOverlayStack.centerXAnchor.constraint(equalTo: heroStageView.centerXAnchor),
+            heroOverlayStack.leadingAnchor.constraint(greaterThanOrEqualTo: heroStageView.leadingAnchor, constant: 20),
+            heroOverlayStack.trailingAnchor.constraint(lessThanOrEqualTo: heroStageView.trailingAnchor, constant: -20),
+            heroOverlayStack.widthAnchor.constraint(lessThanOrEqualToConstant: 920),
+            heroPreferredWidth,
             heroOverlayStack.bottomAnchor.constraint(equalTo: heroStageView.bottomAnchor, constant: -16),
 
             primaryActionButton.heightAnchor.constraint(equalToConstant: 46),
@@ -1095,10 +1133,16 @@ final class MediaDetailViewController: UIViewController {
         contentStack.setCustomSpacing(22, after: relatedBlock)
         contentStack.addArrangedSubview(bottomCommentsRow)
 
+        let contentPreferredWidth = contentStack.widthAnchor.constraint(equalTo: contentContainer.widthAnchor, constant: -40)
+        contentPreferredWidth.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
             contentStack.topAnchor.constraint(equalTo: contentContainer.topAnchor, constant: 4),
-            contentStack.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor, constant: 20),
-            contentStack.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor, constant: -20),
+            contentStack.centerXAnchor.constraint(equalTo: contentContainer.centerXAnchor),
+            contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: contentContainer.leadingAnchor, constant: 20),
+            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: contentContainer.trailingAnchor, constant: -20),
+            contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: 920),
+            contentPreferredWidth,
             contentStack.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor, constant: -12),
         ])
 
@@ -2694,53 +2738,54 @@ private final class GradientOverlayView: UIView {
     }
 }
 
-/// Sleek `46×46` circular frosted glass icon button for secondary hero actions (`★` / `book`).
+/// Sleek `46×46` circular StyleKit Liquid Glass icon button for secondary hero actions (`★` / `book`).
 @MainActor
 private final class FrostedCircleActionButton: UIControl {
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialDark))
+    private let glassView = LiquidGlassSurfaceView(variant: .clearOnMedia, isCapsule: true, interactive: true)
     private let tintOverlay = UIView()
     private let iconView = UIImageView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        clipsToBounds = true
-        layer.cornerRadius = 23
-        layer.borderWidth = 0.5
-        layer.borderColor = UIColor(white: 1.0, alpha: 0.22).cgColor
+        backgroundColor = .clear
 
-        blurView.isUserInteractionEnabled = false
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(blurView)
+        glassView.isImmersiveDark = true
+        glassView.showsShadow = false
+        glassView.isUserInteractionEnabled = false
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
 
-        tintOverlay.backgroundColor = UIColor(white: 1.0, alpha: 0.12)
+        tintOverlay.backgroundColor = UIColor(white: 1.0, alpha: 0.08)
         tintOverlay.isUserInteractionEnabled = false
         tintOverlay.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(tintOverlay)
+        glassView.contentView.addSubview(tintOverlay)
 
         iconView.contentMode = .scaleAspectFit
         iconView.tintColor = .white
         iconView.isUserInteractionEnabled = false
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(iconView)
+        glassView.contentView.addSubview(iconView)
 
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 46),
             heightAnchor.constraint(equalToConstant: 46),
 
-            blurView.topAnchor.constraint(equalTo: topAnchor),
-            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            tintOverlay.topAnchor.constraint(equalTo: topAnchor),
-            tintOverlay.leadingAnchor.constraint(equalTo: leadingAnchor),
-            tintOverlay.trailingAnchor.constraint(equalTo: trailingAnchor),
-            tintOverlay.bottomAnchor.constraint(equalTo: bottomAnchor),
+            tintOverlay.topAnchor.constraint(equalTo: glassView.contentView.topAnchor),
+            tintOverlay.leadingAnchor.constraint(equalTo: glassView.contentView.leadingAnchor),
+            tintOverlay.trailingAnchor.constraint(equalTo: glassView.contentView.trailingAnchor),
+            tintOverlay.bottomAnchor.constraint(equalTo: glassView.contentView.bottomAnchor),
 
-            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.centerXAnchor.constraint(equalTo: glassView.contentView.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: glassView.contentView.centerYAnchor),
         ])
+
+        enablePadPointerInteraction(style: .highlight)
     }
 
     required init?(coder: NSCoder) {
@@ -2749,12 +2794,7 @@ private final class FrostedCircleActionButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            UIView.animate(withDuration: 0.14) {
-                self.transform = self.isHighlighted
-                    ? CGAffineTransform(scaleX: 0.93, y: 0.93)
-                    : .identity
-                self.alpha = self.isHighlighted ? 0.80 : 1.0
-            }
+            animateLiquidPress(isHighlighted, dimAlpha: 0.86)
         }
     }
 
@@ -2765,11 +2805,9 @@ private final class FrostedCircleActionButton: UIControl {
         )
         iconView.tintColor = tint
         tintOverlay.backgroundColor = highlightedBorder
-            ? UIColor(white: 1.0, alpha: 0.16)
-            : UIColor(white: 1.0, alpha: 0.12)
-        layer.borderColor = highlightedBorder
-            ? tint.withAlphaComponent(0.45).cgColor
-            : UIColor(white: 1.0, alpha: 0.22).cgColor
+            ? tint.withAlphaComponent(0.16)
+            : UIColor(white: 1.0, alpha: 0.06)
+        glassView.setFocusRingVisible(highlightedBorder)
     }
 }
 

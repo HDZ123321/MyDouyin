@@ -93,12 +93,15 @@ final class MainShellController: UIViewController {
 
     private let compactTabBarController = UITabBarController()
 
-    // Regular layout views
+    // Regular layout views (iPadOS Floating Liquid Glass Sidebar)
     private let regularContainerView = UIView()
     private let sidebarView = UIView()
-    private let sidebarBlurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
-    private let sidebarTintOverlay = UIView()
-    private let sidebarHairline = UIView()
+    private let sidebarGlassView = LiquidGlassSurfaceView(
+        variant: .tintedChrome,
+        cornerRadius: Theme.LiquidGlass.Radius.floatingSidebar,
+        isCapsule: false,
+        interactive: false
+    )
     private let sidebarScrollView = UIScrollView()
     private let sidebarStack = UIStackView()
     private let sidebarBrandSubtitle = UILabel()
@@ -312,20 +315,22 @@ final class MainShellController: UIViewController {
             self.sidebarView.isHidden = self.isSidebarEffectivelyCollapsed
             self.discoverBrowseController?.refreshBottomOverlayInset()
         }
-        if animated, view.window != nil {
+        if animated, view.window != nil, !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(
-                withDuration: 0.34,
+                withDuration: Theme.LiquidGlass.Motion.releaseDuration,
                 delay: 0,
-                usingSpringWithDamping: 0.9,
-                initialSpringVelocity: 0,
+                usingSpringWithDamping: 0.84,
+                initialSpringVelocity: 0.25,
                 options: [.beginFromCurrentState, .allowUserInteraction]
             ) {
                 self.view.layoutIfNeeded()
+                self.sidebarGlassView.alpha = collapsed ? 0.0 : 1.0
             } completion: { _ in
                 finish()
             }
         } else {
             view.setNeedsLayout()
+            sidebarGlassView.alpha = collapsed ? 0.0 : 1.0
             finish()
         }
         syncSidebarRevealButtons()
@@ -472,14 +477,13 @@ final class MainShellController: UIViewController {
         }
 
         sidebarView.overrideUserInterfaceStyle = immersive ? .dark : .unspecified
-        sidebarTintOverlay.backgroundColor = immersive
-            ? UIColor(white: 0.05, alpha: 0.86)
-            : Theme.surface.withAlphaComponent(0.84)
+        sidebarGlassView.isImmersiveDark = immersive
         view.backgroundColor = immersive ? .black : Theme.canvas
         regularContainerView.backgroundColor = immersive ? .black : Theme.canvas
         regularContentHost.backgroundColor = immersive ? .black : Theme.canvas
 
         miniAudioBar.overrideUserInterfaceStyle = immersive ? .dark : .unspecified
+        miniAudioBar.setImmersiveDark(immersive)
         if isRegularLayout == true {
             applySidebarState(animated: animated)
         }
@@ -611,21 +615,18 @@ final class MainShellController: UIViewController {
         regularContainerView.addSubview(sidebarView)
         regularContainerView.addGestureRecognizer(sidebarEdgePan)
 
-        sidebarBlurView.translatesAutoresizingMaskIntoConstraints = false
-        sidebarView.addSubview(sidebarBlurView)
+        // Left swipe inside the floating glass sidebar collapses it smoothly with one hand.
+        let sidebarCollapseSwipe = UISwipeGestureRecognizer(target: self, action: #selector(handleHideSidebar))
+        sidebarCollapseSwipe.direction = .left
+        sidebarView.addGestureRecognizer(sidebarCollapseSwipe)
 
-        sidebarTintOverlay.backgroundColor = Theme.surface.withAlphaComponent(0.84)
-        sidebarTintOverlay.translatesAutoresizingMaskIntoConstraints = false
-        sidebarView.addSubview(sidebarTintOverlay)
-
-        sidebarHairline.backgroundColor = Theme.hairline
-        sidebarHairline.translatesAutoresizingMaskIntoConstraints = false
-        sidebarView.addSubview(sidebarHairline)
+        sidebarGlassView.translatesAutoresizingMaskIntoConstraints = false
+        sidebarView.addSubview(sidebarGlassView)
 
         sidebarScrollView.alwaysBounceVertical = true
         sidebarScrollView.showsVerticalScrollIndicator = false
         sidebarScrollView.translatesAutoresizingMaskIntoConstraints = false
-        sidebarView.addSubview(sidebarScrollView)
+        sidebarGlassView.contentView.addSubview(sidebarScrollView)
 
         sidebarStack.axis = .vertical
         sidebarStack.spacing = 6
@@ -635,11 +636,27 @@ final class MainShellController: UIViewController {
         // Brand header
         let brandHeader = makeSidebarBrandHeader()
         sidebarStack.addArrangedSubview(brandHeader)
-        sidebarStack.setCustomSpacing(16, after: brandHeader)
+        sidebarStack.setCustomSpacing(10, after: brandHeader)
 
-        // Primary 4 navigation rows
+        // Floating quick-search capsule (⌘K) inside the sidebar for one-tap jump
+        let quickSearchPill = SidebarQuickSearchPill()
+        quickSearchPill.onTap = { [weak self] in
+            guard let self else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            self.openQuickSearch()
+        }
+        sidebarStack.addArrangedSubview(quickSearchPill)
+        sidebarStack.setCustomSpacing(12, after: quickSearchPill)
+
+        // Primary 4 navigation rows (with keyboard shortcut badges on iPad)
+        let tabShortcuts: [AppTab: String] = [
+            .discover: "⌘⇧1",
+            .search: "⌘K",
+            .library: "⌘⇧3",
+            .settings: "⌘,",
+        ]
         for tab in AppTab.allCases {
-            let row = SidebarRowButton(title: tab.title, symbolName: tab.symbolName)
+            let row = SidebarRowButton(title: tab.title, symbolName: tab.symbolName, shortcut: tabShortcuts[tab])
             row.onTap = { [weak self] in
                 self?.selectTab(tab)
             }
@@ -743,7 +760,6 @@ final class MainShellController: UIViewController {
         regularContentHost.translatesAutoresizingMaskIntoConstraints = false
         regularContainerView.addSubview(regularContentHost)
 
-        let scale = max(traitCollection.displayScale, 2.0)
         sidebarLeadingConstraint = sidebarView.leadingAnchor.constraint(equalTo: regularContainerView.leadingAnchor)
 
         NSLayoutConstraint.activate([
@@ -757,31 +773,22 @@ final class MainShellController: UIViewController {
             sidebarView.bottomAnchor.constraint(equalTo: regularContainerView.bottomAnchor),
             sidebarView.widthAnchor.constraint(equalToConstant: Self.sidebarWidth),
 
-            sidebarBlurView.topAnchor.constraint(equalTo: sidebarView.topAnchor),
-            sidebarBlurView.leadingAnchor.constraint(equalTo: sidebarView.leadingAnchor),
-            sidebarBlurView.trailingAnchor.constraint(equalTo: sidebarView.trailingAnchor),
-            sidebarBlurView.bottomAnchor.constraint(equalTo: sidebarView.bottomAnchor),
+            // Floating Liquid Glass panel inset inside the 240pt sidebar lane (preserves contentFrame width)
+            sidebarGlassView.topAnchor.constraint(equalTo: sidebarView.safeAreaLayoutGuide.topAnchor, constant: 8),
+            sidebarGlassView.leadingAnchor.constraint(equalTo: sidebarView.leadingAnchor, constant: 10),
+            sidebarGlassView.trailingAnchor.constraint(equalTo: sidebarView.trailingAnchor, constant: -6),
+            sidebarGlassView.bottomAnchor.constraint(equalTo: sidebarView.safeAreaLayoutGuide.bottomAnchor, constant: -10),
 
-            sidebarTintOverlay.topAnchor.constraint(equalTo: sidebarView.topAnchor),
-            sidebarTintOverlay.leadingAnchor.constraint(equalTo: sidebarView.leadingAnchor),
-            sidebarTintOverlay.trailingAnchor.constraint(equalTo: sidebarView.trailingAnchor),
-            sidebarTintOverlay.bottomAnchor.constraint(equalTo: sidebarView.bottomAnchor),
+            sidebarScrollView.topAnchor.constraint(equalTo: sidebarGlassView.contentView.topAnchor),
+            sidebarScrollView.leadingAnchor.constraint(equalTo: sidebarGlassView.contentView.leadingAnchor),
+            sidebarScrollView.trailingAnchor.constraint(equalTo: sidebarGlassView.contentView.trailingAnchor),
+            sidebarScrollView.bottomAnchor.constraint(equalTo: sidebarGlassView.contentView.bottomAnchor),
 
-            sidebarHairline.topAnchor.constraint(equalTo: sidebarView.topAnchor),
-            sidebarHairline.trailingAnchor.constraint(equalTo: sidebarView.trailingAnchor),
-            sidebarHairline.bottomAnchor.constraint(equalTo: sidebarView.bottomAnchor),
-            sidebarHairline.widthAnchor.constraint(equalToConstant: 1.0 / scale),
-
-            sidebarScrollView.topAnchor.constraint(equalTo: sidebarView.safeAreaLayoutGuide.topAnchor),
-            sidebarScrollView.leadingAnchor.constraint(equalTo: sidebarView.leadingAnchor),
-            sidebarScrollView.trailingAnchor.constraint(equalTo: sidebarView.trailingAnchor),
-            sidebarScrollView.bottomAnchor.constraint(equalTo: sidebarView.safeAreaLayoutGuide.bottomAnchor),
-
-            sidebarStack.topAnchor.constraint(equalTo: sidebarScrollView.contentLayoutGuide.topAnchor, constant: Theme.Space.lg),
-            sidebarStack.leadingAnchor.constraint(equalTo: sidebarScrollView.contentLayoutGuide.leadingAnchor, constant: Theme.Space.md),
-            sidebarStack.trailingAnchor.constraint(equalTo: sidebarScrollView.contentLayoutGuide.trailingAnchor, constant: -Theme.Space.md),
-            sidebarStack.bottomAnchor.constraint(equalTo: sidebarScrollView.contentLayoutGuide.bottomAnchor, constant: -Theme.Space.xl),
-            sidebarStack.widthAnchor.constraint(equalTo: sidebarScrollView.frameLayoutGuide.widthAnchor, constant: -(Theme.Space.md * 2)),
+            sidebarStack.topAnchor.constraint(equalTo: sidebarScrollView.contentLayoutGuide.topAnchor, constant: Theme.Space.md),
+            sidebarStack.leadingAnchor.constraint(equalTo: sidebarScrollView.contentLayoutGuide.leadingAnchor, constant: 10),
+            sidebarStack.trailingAnchor.constraint(equalTo: sidebarScrollView.contentLayoutGuide.trailingAnchor, constant: -10),
+            sidebarStack.bottomAnchor.constraint(equalTo: sidebarScrollView.contentLayoutGuide.bottomAnchor, constant: -Theme.Space.lg),
+            sidebarStack.widthAnchor.constraint(equalTo: sidebarScrollView.frameLayoutGuide.widthAnchor, constant: -20),
 
             regularContentHost.topAnchor.constraint(equalTo: regularContainerView.topAnchor),
             regularContentHost.leadingAnchor.constraint(equalTo: sidebarView.trailingAnchor),
@@ -1260,8 +1267,15 @@ final class MainShellController: UIViewController {
         selectTab(.discover, triggerReselectAction: false)
     }
 
-    @objc private func handleSearchShortcut() {
+    func openQuickSearch() {
         selectTab(.search)
+        DispatchQueue.main.async { [weak self] in
+            self?.searchController?.focusSearchField()
+        }
+    }
+
+    @objc private func handleSearchShortcut() {
+        openQuickSearch()
     }
 
     @objc private func handleSettingsShortcut() {
@@ -1416,7 +1430,99 @@ private final class NavInteractivePopDelegate: NSObject, UIGestureRecognizerDele
     }
 }
 
-// MARK: - Sidebar Row Controls
+// MARK: - Sidebar Row Controls (Liquid Glass Tactile Rows)
+
+@MainActor
+private final class SidebarQuickSearchPill: UIControl {
+    var onTap: (() -> Void)?
+
+    private let iconView = UIImageView()
+    private let placeholderLabel = UILabel()
+    private let keycapLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        applyContinuousCorners(20)
+        layer.borderWidth = 1.0 / max(UIScreen.main.scale, 2.0)
+
+        let cfg = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)
+        iconView.image = UIImage(systemName: "magnifyingglass", withConfiguration: cfg)
+        iconView.tintColor = Theme.textSecondary
+        iconView.isUserInteractionEnabled = false
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+
+        placeholderLabel.text = "快速搜索…"
+        placeholderLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+        placeholderLabel.textColor = Theme.textSecondary
+        placeholderLabel.isUserInteractionEnabled = false
+        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        keycapLabel.text = "⌘K"
+        keycapLabel.font = Theme.Font.tabularMeta(size: 10.5, weight: .semibold)
+        keycapLabel.textColor = Theme.textTertiary
+        keycapLabel.textAlignment = .center
+        keycapLabel.applyContinuousCorners(6)
+        keycapLabel.clipsToBounds = true
+        keycapLabel.isUserInteractionEnabled = false
+        keycapLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(iconView)
+        addSubview(placeholderLabel)
+        addSubview(keycapLabel)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 40),
+
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 16),
+            iconView.heightAnchor.constraint(equalToConstant: 16),
+
+            placeholderLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
+            placeholderLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            placeholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: keycapLabel.leadingAnchor, constant: -6),
+
+            keycapLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            keycapLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            keycapLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            keycapLabel.heightAnchor.constraint(equalToConstant: 22),
+        ])
+
+        accessibilityLabel = "快速搜索"
+        accessibilityTraits = .button
+        addTarget(self, action: #selector(didTap), for: .touchUpInside)
+        enablePadPointerInteraction(style: .highlight)
+        observeUserInterfaceStyleChange { view in
+            view.updateAppearance()
+        }
+        updateAppearance()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            animateLiquidPress(isHighlighted, dimAlpha: 0.86)
+        }
+    }
+
+    private func updateAppearance() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        backgroundColor = isDark
+            ? UIColor(white: 1.0, alpha: 0.08)
+            : UIColor(white: 1.0, alpha: 0.62)
+        layer.borderColor = Theme.LiquidGlass.edgeStroke.resolvedColor(with: traitCollection).cgColor
+        keycapLabel.backgroundColor = isDark
+            ? UIColor(white: 1.0, alpha: 0.08)
+            : UIColor(red: 32 / 255, green: 41 / 255, blue: 41 / 255, alpha: 0.07)
+    }
+
+    @objc private func didTap() {
+        onTap?()
+    }
+}
 
 @MainActor
 private final class SidebarRowButton: UIControl {
@@ -1424,12 +1530,13 @@ private final class SidebarRowButton: UIControl {
 
     private let symbolView = UIImageView()
     private let titleLabel = UILabel()
+    private let shortcutLabel = UILabel()
     private var isActiveRow = false
     private var activeAccent: UIColor = Theme.accent(for: .douyin)
 
-    init(title: String, symbolName: String) {
+    init(title: String, symbolName: String, shortcut: String? = nil) {
         super.init(frame: .zero)
-        applyContinuousCorners(10)
+        applyContinuousCorners(14)
 
         let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
         symbolView.image = UIImage(systemName: symbolName, withConfiguration: config)
@@ -1442,8 +1549,17 @@ private final class SidebarRowButton: UIControl {
         titleLabel.textColor = Theme.textPrimary
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        shortcutLabel.text = shortcut
+        shortcutLabel.font = Theme.Font.tabularMeta(size: 10.5, weight: .medium)
+        shortcutLabel.textColor = Theme.textTertiary
+        shortcutLabel.isHidden = (shortcut ?? "").isEmpty
+        shortcutLabel.setContentHuggingPriority(.required, for: .horizontal)
+        shortcutLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        shortcutLabel.translatesAutoresizingMaskIntoConstraints = false
+
         addSubview(symbolView)
         addSubview(titleLabel)
+        addSubview(shortcutLabel)
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -1454,8 +1570,11 @@ private final class SidebarRowButton: UIControl {
             symbolView.heightAnchor.constraint(equalToConstant: 20),
 
             titleLabel.leadingAnchor.constraint(equalTo: symbolView.trailingAnchor, constant: 10),
-            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: shortcutLabel.leadingAnchor, constant: -6),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            shortcutLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            shortcutLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
 
         addTarget(self, action: #selector(didTap), for: .touchUpInside)
@@ -1471,7 +1590,7 @@ private final class SidebarRowButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            alpha = isHighlighted ? 0.75 : 1.0
+            animateLiquidPress(isHighlighted, dimAlpha: 0.85)
         }
     }
 
@@ -1482,17 +1601,24 @@ private final class SidebarRowButton: UIControl {
     }
 
     private func updateAppearance() {
+        let scale = max(traitCollection.displayScale, 2.0)
         if isActiveRow {
             let resolved = activeAccent.resolvedColor(with: traitCollection)
-            backgroundColor = resolved.withAlphaComponent(0.12)
+            backgroundColor = resolved.withAlphaComponent(0.14)
+            layer.borderWidth = 1.0 / scale
+            layer.borderColor = resolved.withAlphaComponent(0.24).cgColor
             symbolView.tintColor = activeAccent
             titleLabel.textColor = activeAccent
             titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+            shortcutLabel.textColor = activeAccent.withAlphaComponent(0.8)
         } else {
             backgroundColor = .clear
+            layer.borderWidth = 0
+            layer.borderColor = nil
             symbolView.tintColor = Theme.textSecondary
             titleLabel.textColor = Theme.textPrimary
             titleLabel.font = .systemFont(ofSize: 15, weight: .medium)
+            shortcutLabel.textColor = Theme.textTertiary
         }
     }
 
@@ -1584,7 +1710,7 @@ private final class SidebarModeRowButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            alpha = isHighlighted ? 0.78 : 1.0
+            animateLiquidPress(isHighlighted, dimAlpha: 0.86)
         }
     }
 
@@ -1714,7 +1840,7 @@ private final class SidebarPluginTileButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            alpha = isHighlighted ? 0.78 : 1.0
+            animateLiquidPress(isHighlighted, dimAlpha: 0.86)
         }
     }
 

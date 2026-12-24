@@ -740,6 +740,56 @@ final class FeatureContractTests: XCTestCase {
         XCTAssertEqual(ZhihuArticleViewController.readableColumnWidth(for: 1194), 760)
         XCTAssertEqual(TweetDetailViewController.readableColumnWidth(for: 393), 393)
         XCTAssertEqual(TweetDetailViewController.readableColumnWidth(for: 1194), 760)
+        XCTAssertEqual(MediaDetailViewController.readableColumnWidth(for: 393), 393)
+        XCTAssertEqual(MediaDetailViewController.readableColumnWidth(for: 1194), 920)
+    }
+
+    @MainActor
+    func testLiquidGlassDesignTokensAndSurfaceInvariants() {
+        // StyleKit liquid-glass motion, radius, and accessibility constants.
+        XCTAssertEqual(Theme.LiquidGlass.Motion.pressDuration, 0.11, accuracy: 0.001)
+        XCTAssertEqual(Theme.LiquidGlass.Motion.pressScale, 0.96, accuracy: 0.001)
+        XCTAssertEqual(Theme.LiquidGlass.Motion.releaseDuration, 0.42, accuracy: 0.001)
+        XCTAssertEqual(Theme.LiquidGlass.focusRingWidth, 2.0, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(Theme.LiquidGlass.minHitTarget, 44.0)
+        XCTAssertEqual(Theme.LiquidGlass.Radius.sheet, 28.0, accuracy: 0.001)
+
+        // Capsule surface resolves corner radius to half height and manages independent Sage Focus ring.
+        let capsule = LiquidGlassSurfaceView(variant: .tintedChrome, isCapsule: true, interactive: true)
+        capsule.frame = CGRect(x: 0, y: 0, width: 240, height: 44)
+        capsule.layoutIfNeeded()
+        XCTAssertEqual(capsule.activeCornerRadius, 22.0, accuracy: 0.5)
+        XCTAssertFalse(capsule.isFocusRingShown)
+        capsule.setFocusRingVisible(true)
+        XCTAssertTrue(capsule.isFocusRingShown)
+        capsule.setFocusRingVisible(false)
+        XCTAssertFalse(capsule.isFocusRingShown)
+
+        // Sheet & clear-on-media variant switching preserves fixed sheet radius cleanly.
+        let sheet = LiquidGlassSurfaceView(variant: .transientSheet, cornerRadius: Theme.LiquidGlass.Radius.sheet, isCapsule: false, interactive: false)
+        sheet.frame = CGRect(x: 0, y: 0, width: 640, height: 420)
+        sheet.layoutIfNeeded()
+        XCTAssertEqual(sheet.activeCornerRadius, 28.0, accuracy: 0.5)
+        sheet.variant = .clearOnMedia
+        sheet.isImmersiveDark = true
+        sheet.layoutIfNeeded()
+        XCTAssertEqual(sheet.activeCornerRadius, 28.0, accuracy: 0.5)
+
+        // Hardware keyboard commands exist on SearchViewController and MediaDetailViewController.
+        let store = AppStore(repository: MockMediaRepository.shared)
+        let router = AppRouter(store: store)
+        let searchVC = SearchViewController(store: store, router: router)
+        let searchInputs = (searchVC.keyCommands ?? []).compactMap(\.input)
+        XCTAssertTrue(searchInputs.contains("f"), "Search should expose ⌘F focus shortcut")
+        XCTAssertTrue(searchInputs.contains(UIKeyCommand.inputEscape), "Search should expose Esc shortcut")
+
+        if let sampleCard = MockMediaRepository.shared.feed(mode: .renren, channelId: "recommend", filterChip: nil).gridItems.first {
+            let detailVC = MediaDetailViewController(card: sampleCard, store: store, router: router)
+            let detailInputs = (detailVC.keyCommands ?? []).compactMap(\.input)
+            XCTAssertTrue(detailInputs.contains(UIKeyCommand.inputEscape), "Detail should expose Esc back shortcut")
+            XCTAssertTrue(detailInputs.contains("r"), "Detail should expose ⌘R refresh shortcut")
+            XCTAssertTrue(detailInputs.contains(" "), "Detail should expose Space play/read shortcut")
+        }
     }
 
     // MARK: - Helpers

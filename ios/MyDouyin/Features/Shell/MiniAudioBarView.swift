@@ -10,7 +10,7 @@ final class MiniAudioBarView: UIView {
     var onTogglePlayPause: (() -> Void)?
     var onDismiss: (() -> Void)?
 
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+    private let glassView = LiquidGlassSurfaceView(variant: .tintedChrome, isCapsule: true, interactive: true)
     private let artworkView = MediaArtworkView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
@@ -30,20 +30,23 @@ final class MiniAudioBarView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func setImmersiveDark(_ active: Bool) {
+        glassView.isImmersiveDark = active
+    }
+
     private func setup() {
         backgroundColor = .clear
-        layer.shadowOffset = CGSize(width: 0, height: 6)
-        layer.shadowRadius = 18
 
-        blurView.applyContinuousCorners(18)
-        blurView.clipsToBounds = true
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(blurView)
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
 
-        artworkView.applyContinuousCorners(10)
+        let host = glassView.contentView
+
+        artworkView.applyContinuousCorners(19)
+        artworkView.clipsToBounds = true
         artworkView.isUserInteractionEnabled = false
         artworkView.translatesAutoresizingMaskIntoConstraints = false
-        blurView.contentView.addSubview(artworkView)
+        host.addSubview(artworkView)
 
         titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         titleLabel.textColor = Theme.textPrimary
@@ -60,12 +63,13 @@ final class MiniAudioBarView: UIView {
         textStack.addArrangedSubview(titleLabel)
         textStack.addArrangedSubview(subtitleLabel)
         textStack.translatesAutoresizingMaskIntoConstraints = false
-        blurView.contentView.addSubview(textStack)
+        host.addSubview(textStack)
 
         playPauseButton.translatesAutoresizingMaskIntoConstraints = false
         playPauseButton.addTarget(self, action: #selector(didTapPlayPause), for: .touchUpInside)
         playPauseButton.accessibilityLabel = "播放或暂停"
-        blurView.contentView.addSubview(playPauseButton)
+        playPauseButton.enablePadPointerInteraction(style: .highlight)
+        host.addSubview(playPauseButton)
 
         let closeConfig = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
         closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: closeConfig), for: .normal)
@@ -73,12 +77,13 @@ final class MiniAudioBarView: UIView {
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.addTarget(self, action: #selector(didTapClose), for: .touchUpInside)
         closeButton.accessibilityLabel = "关闭迷你音频条"
-        blurView.contentView.addSubview(closeButton)
+        closeButton.enablePadPointerInteraction(style: .highlight)
+        host.addSubview(closeButton)
 
         progressTrack.backgroundColor = Theme.hairline
         progressTrack.isUserInteractionEnabled = false
         progressTrack.translatesAutoresizingMaskIntoConstraints = false
-        blurView.contentView.addSubview(progressTrack)
+        host.addSubview(progressTrack)
 
         progressFill.backgroundColor = Theme.accent(for: .ximalaya)
         progressFill.isUserInteractionEnabled = false
@@ -90,38 +95,42 @@ final class MiniAudioBarView: UIView {
 
         let tapGesture = UITapGestureRecognizer(target: self, action: #selector(didTapBar))
         tapGesture.cancelsTouchesInView = false
-        blurView.contentView.addGestureRecognizer(tapGesture)
+        host.addGestureRecognizer(tapGesture)
+
+        // Swipe right to dismiss with StyleKit horizontal liquid stretch & spring settle.
+        let panGesture = UIPanGestureRecognizer(target: self, action: #selector(handleDismissPan(_:)))
+        addGestureRecognizer(panGesture)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 60),
+            heightAnchor.constraint(equalToConstant: 62),
 
-            blurView.topAnchor.constraint(equalTo: topAnchor),
-            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            artworkView.leadingAnchor.constraint(equalTo: blurView.contentView.leadingAnchor, constant: 10),
-            artworkView.centerYAnchor.constraint(equalTo: blurView.contentView.centerYAnchor, constant: -1),
-            artworkView.widthAnchor.constraint(equalToConstant: 40),
-            artworkView.heightAnchor.constraint(equalToConstant: 40),
+            artworkView.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 12),
+            artworkView.centerYAnchor.constraint(equalTo: host.centerYAnchor, constant: -1),
+            artworkView.widthAnchor.constraint(equalToConstant: 38),
+            artworkView.heightAnchor.constraint(equalToConstant: 38),
 
             textStack.leadingAnchor.constraint(equalTo: artworkView.trailingAnchor, constant: 10),
-            textStack.centerYAnchor.constraint(equalTo: blurView.contentView.centerYAnchor, constant: -1),
+            textStack.centerYAnchor.constraint(equalTo: host.centerYAnchor, constant: -1),
             textStack.trailingAnchor.constraint(lessThanOrEqualTo: playPauseButton.leadingAnchor, constant: -6),
 
             playPauseButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor),
-            playPauseButton.centerYAnchor.constraint(equalTo: blurView.contentView.centerYAnchor, constant: -1),
+            playPauseButton.centerYAnchor.constraint(equalTo: host.centerYAnchor, constant: -1),
             playPauseButton.widthAnchor.constraint(equalToConstant: 44),
             playPauseButton.heightAnchor.constraint(equalToConstant: 44),
 
-            closeButton.trailingAnchor.constraint(equalTo: blurView.contentView.trailingAnchor, constant: -4),
-            closeButton.centerYAnchor.constraint(equalTo: blurView.contentView.centerYAnchor, constant: -1),
+            closeButton.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -6),
+            closeButton.centerYAnchor.constraint(equalTo: host.centerYAnchor, constant: -1),
             closeButton.widthAnchor.constraint(equalToConstant: 44),
             closeButton.heightAnchor.constraint(equalToConstant: 44),
 
-            progressTrack.leadingAnchor.constraint(equalTo: blurView.contentView.leadingAnchor),
-            progressTrack.trailingAnchor.constraint(equalTo: blurView.contentView.trailingAnchor),
-            progressTrack.bottomAnchor.constraint(equalTo: blurView.contentView.bottomAnchor),
+            progressTrack.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 24),
+            progressTrack.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -24),
+            progressTrack.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -2),
             progressTrack.heightAnchor.constraint(equalToConstant: 2),
 
             progressFill.leadingAnchor.constraint(equalTo: progressTrack.leadingAnchor),
@@ -129,29 +138,43 @@ final class MiniAudioBarView: UIView {
             progressFill.bottomAnchor.constraint(equalTo: progressTrack.bottomAnchor),
             initialWidth,
         ])
-
-        observeUserInterfaceStyleChange { view in
-            view.updateChrome()
-        }
-        updateChrome()
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 18).cgPath
-    }
-
-    private func updateChrome() {
-        let scale = max(traitCollection.displayScale, 2.0)
-        blurView.layer.borderWidth = 1.0 / scale
-        blurView.layer.borderColor = Theme.hairlineStrong.resolvedColor(with: traitCollection).cgColor
-
-        if traitCollection.userInterfaceStyle == .light {
-            layer.shadowColor = UIColor(red: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.14).cgColor
-            layer.shadowOpacity = 1
-        } else {
-            layer.shadowColor = UIColor.black.cgColor
-            layer.shadowOpacity = 0.45
+    @objc private func handleDismissPan(_ gesture: UIPanGestureRecognizer) {
+        let tx = max(0, gesture.translation(in: superview).x)
+        switch gesture.state {
+        case .changed:
+            let stretch: CGFloat = UIAccessibility.isReduceMotionEnabled ? 1.0 : min(1.0 + (tx / 600.0), Theme.LiquidGlass.Motion.dragStretchX)
+            let squash: CGFloat = UIAccessibility.isReduceMotionEnabled ? 1.0 : max(Theme.LiquidGlass.Motion.dragStretchY, 1.0 - (tx / 900.0))
+            transform = CGAffineTransform(translationX: tx * 0.82, y: 0).scaledBy(x: stretch, y: squash)
+            alpha = max(0.35, 1.0 - tx / 220.0)
+        case .ended, .cancelled:
+            let velocity = gesture.velocity(in: superview).x
+            if tx > 92 || velocity > 520 {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                UIView.animate(withDuration: 0.2, animations: {
+                    self.transform = CGAffineTransform(translationX: 160, y: 0)
+                    self.alpha = 0
+                }) { _ in
+                    self.transform = .identity
+                    self.alpha = 1
+                    self.onDismiss?()
+                }
+            } else {
+                let dur = UIAccessibility.isReduceMotionEnabled ? 0.14 : Theme.LiquidGlass.Motion.releaseDuration
+                UIView.animate(
+                    withDuration: dur,
+                    delay: 0,
+                    usingSpringWithDamping: Theme.LiquidGlass.Motion.releaseDamping,
+                    initialSpringVelocity: Theme.LiquidGlass.Motion.releaseVelocity,
+                    options: [.allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    self.transform = .identity
+                    self.alpha = 1
+                }
+            }
+        default:
+            break
         }
     }
 
@@ -183,9 +206,13 @@ final class MiniAudioBarView: UIView {
     }
 
     @objc private func didTapBar(_ gesture: UITapGestureRecognizer) {
-        let point = gesture.location(in: blurView.contentView)
+        let point = gesture.location(in: glassView.contentView)
         if playPauseButton.frame.contains(point) || closeButton.frame.contains(point) {
             return
+        }
+        glassView.animateLiquidPress(true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Theme.LiquidGlass.Motion.pressDuration) { [weak self] in
+            self?.glassView.animateLiquidPress(false)
         }
         onTap?()
     }
@@ -214,8 +241,7 @@ final class UnifiedBottomDockView: UIView {
     var onTogglePlayPause: (() -> Void)?
     var onDismissAudio: (() -> Void)?
 
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
-    private let tintOverlay = UIView()
+    private let glassView = LiquidGlassSurfaceView(variant: .tintedChrome, isCapsule: true, interactive: true)
     private let tabsStack = UIStackView()
     private var tabButtons: [AppTab: UnifiedDockTabButton] = [:]
 
@@ -238,25 +264,18 @@ final class UnifiedBottomDockView: UIView {
 
     private func setup() {
         backgroundColor = .clear
-        layer.shadowOffset = CGSize(width: 0, height: 8)
-        layer.shadowRadius = 22
 
-        blurView.layer.cornerRadius = 31
-        blurView.layer.cornerCurve = .continuous
-        blurView.clipsToBounds = true
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(blurView)
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
 
-        tintOverlay.isUserInteractionEnabled = false
-        tintOverlay.translatesAutoresizingMaskIntoConstraints = false
-        blurView.contentView.addSubview(tintOverlay)
+        let host = glassView.contentView
 
         tabsStack.axis = .horizontal
         tabsStack.alignment = .fill
         tabsStack.distribution = .fillEqually
         tabsStack.spacing = 2
         tabsStack.translatesAutoresizingMaskIntoConstraints = false
-        blurView.contentView.addSubview(tabsStack)
+        host.addSubview(tabsStack)
 
         for tab in AppTab.allCases {
             let btn = UnifiedDockTabButton(tab: tab)
@@ -270,51 +289,46 @@ final class UnifiedBottomDockView: UIView {
 
         dividerView.isUserInteractionEnabled = false
         dividerView.translatesAutoresizingMaskIntoConstraints = false
-        blurView.contentView.addSubview(dividerView)
+        host.addSubview(dividerView)
 
         audioControlButton.translatesAutoresizingMaskIntoConstraints = false
         audioControlButton.addTarget(self, action: #selector(didTapAudioOrb), for: .touchUpInside)
         let contextMenu = UIContextMenuInteraction(delegate: self)
         audioControlButton.addInteraction(contextMenu)
-        blurView.contentView.addSubview(audioControlButton)
+        host.addSubview(audioControlButton)
 
         playPauseButton.translatesAutoresizingMaskIntoConstraints = false
         playPauseButton.addTarget(self, action: #selector(didTapPlayPause), for: .touchUpInside)
         playPauseButton.accessibilityLabel = "播放或暂停"
-        blurView.contentView.addSubview(playPauseButton)
+        host.addSubview(playPauseButton)
 
         let scale = max(traitCollection.displayScale, 2.0)
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 62),
 
-            blurView.topAnchor.constraint(equalTo: topAnchor),
-            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            tintOverlay.topAnchor.constraint(equalTo: blurView.contentView.topAnchor),
-            tintOverlay.leadingAnchor.constraint(equalTo: blurView.contentView.leadingAnchor),
-            tintOverlay.trailingAnchor.constraint(equalTo: blurView.contentView.trailingAnchor),
-            tintOverlay.bottomAnchor.constraint(equalTo: blurView.contentView.bottomAnchor),
-
-            tabsStack.leadingAnchor.constraint(equalTo: blurView.contentView.leadingAnchor, constant: 6),
-            tabsStack.topAnchor.constraint(equalTo: blurView.contentView.topAnchor, constant: 5),
-            tabsStack.bottomAnchor.constraint(equalTo: blurView.contentView.bottomAnchor, constant: -5),
+            tabsStack.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 6),
+            tabsStack.topAnchor.constraint(equalTo: host.topAnchor, constant: 5),
+            tabsStack.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -5),
 
             dividerView.leadingAnchor.constraint(equalTo: tabsStack.trailingAnchor, constant: 6),
-            dividerView.centerYAnchor.constraint(equalTo: blurView.contentView.centerYAnchor),
+            dividerView.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             dividerView.widthAnchor.constraint(equalToConstant: 1.0 / scale),
             dividerView.heightAnchor.constraint(equalToConstant: 26),
 
             audioControlButton.leadingAnchor.constraint(equalTo: dividerView.trailingAnchor, constant: 10),
-            audioControlButton.centerYAnchor.constraint(equalTo: blurView.contentView.centerYAnchor),
+            audioControlButton.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             audioControlButton.widthAnchor.constraint(equalToConstant: 40),
             audioControlButton.heightAnchor.constraint(equalToConstant: 40),
 
             playPauseButton.leadingAnchor.constraint(equalTo: audioControlButton.trailingAnchor, constant: 4),
-            playPauseButton.trailingAnchor.constraint(equalTo: blurView.contentView.trailingAnchor, constant: -8),
-            playPauseButton.centerYAnchor.constraint(equalTo: blurView.contentView.centerYAnchor),
+            playPauseButton.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -8),
+            playPauseButton.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             playPauseButton.widthAnchor.constraint(equalToConstant: 36),
             playPauseButton.heightAnchor.constraint(equalToConstant: 44),
         ])
@@ -323,11 +337,6 @@ final class UnifiedBottomDockView: UIView {
             view.updateChrome()
         }
         updateChrome()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 31).cgPath
     }
 
     func updateSelection(tab: AppTab, accent: UIColor) {
@@ -358,26 +367,9 @@ final class UnifiedBottomDockView: UIView {
 
     private func updateChrome() {
         let isDark = traitCollection.userInterfaceStyle == .dark
-        let scale = max(traitCollection.displayScale, 2.0)
-
-        tintOverlay.backgroundColor = isDark
-            ? UIColor(white: 1.0, alpha: 0.04)
-            : UIColor(white: 1.0, alpha: 0.34)
-        blurView.layer.borderWidth = 1.0 / scale
-        blurView.layer.borderColor = isDark
-            ? UIColor(white: 1.0, alpha: 0.16).cgColor
-            : UIColor(white: 1.0, alpha: 0.72).cgColor
         dividerView.backgroundColor = isDark
             ? UIColor(white: 1.0, alpha: 0.14)
             : UIColor(white: 0.0, alpha: 0.10)
-
-        if isDark {
-            layer.shadowColor = UIColor.black.cgColor
-            layer.shadowOpacity = 0.50
-        } else {
-            layer.shadowColor = UIColor(red: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.14).cgColor
-            layer.shadowOpacity = 1.0
-        }
 
         for (item, button) in tabButtons {
             button.configure(selected: item == currentTab, accent: currentAccent)
@@ -495,9 +487,7 @@ private final class UnifiedDockTabButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            UIView.animate(withDuration: 0.12) {
-                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.94, y: 0.94) : .identity
-            }
+            animateLiquidPress(isHighlighted)
         }
     }
 

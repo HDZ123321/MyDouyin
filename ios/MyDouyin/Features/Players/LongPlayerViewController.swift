@@ -1039,6 +1039,9 @@ final class LongPlayerViewController: UIViewController {
 
         for control in [backButton, liveGridButton, pipButton, sidePanelToggleButton, moreButton] {
             control.enablePadPointerInteraction(style: .highlight)
+            control.configurationUpdateHandler = { button in
+                button.animateLiquidPress(button.isHighlighted)
+            }
         }
 
         topBar.addArrangedSubview(backButton)
@@ -1222,6 +1225,10 @@ final class LongPlayerViewController: UIViewController {
         config.baseForegroundColor = .white
         config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
         button.configuration = config
+        button.configurationUpdateHandler = { btn in
+            btn.animateLiquidPress(btn.isHighlighted)
+        }
+        button.enablePadPointerInteraction(style: .highlight)
         button.layer.shadowColor = UIColor.black.cgColor
         button.layer.shadowOpacity = 0.55
         button.layer.shadowRadius = 2.5
@@ -1242,6 +1249,10 @@ final class LongPlayerViewController: UIViewController {
             attributes: AttributeContainer([.font: Theme.Font.tabularMeta(size: 12, weight: .semibold)])
         )
         button.configuration = config
+        button.configurationUpdateHandler = { btn in
+            btn.animateLiquidPress(btn.isHighlighted)
+        }
+        button.enablePadPointerInteraction(style: .highlight)
         button.layer.shadowColor = UIColor.black.cgColor
         button.layer.shadowOpacity = 0.6
         button.layer.shadowRadius = 2
@@ -6795,7 +6806,7 @@ final class LongPlayerScrubberView: UIControl {
 
 @MainActor
 private final class StageMeterHUDView: UIView {
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let glassView = LiquidGlassSurfaceView(variant: .clearOnMedia, cornerRadius: 18, isCapsule: true, interactive: false)
     private let iconView = UIImageView()
     private let progressTrack = UIView()
     private let progressFill = UIView()
@@ -6808,13 +6819,9 @@ private final class StageMeterHUDView: UIView {
         alpha = 0
         isHidden = true
 
-        blurView.overrideUserInterfaceStyle = .dark
-        blurView.applyContinuousCorners(16)
-        blurView.clipsToBounds = true
-        blurView.layer.borderWidth = 0.5
-        blurView.layer.borderColor = UIColor(white: 1.0, alpha: 0.16).cgColor
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(blurView)
+        glassView.isImmersiveDark = true
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
 
         iconView.tintColor = .white
         iconView.contentMode = .scaleAspectFit
@@ -6840,20 +6847,20 @@ private final class StageMeterHUDView: UIView {
         stack.alignment = .center
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
-        blurView.contentView.addSubview(stack)
+        glassView.contentView.addSubview(stack)
 
         fillWidthConstraint = progressFill.widthAnchor.constraint(equalTo: progressTrack.widthAnchor, multiplier: 0.5)
 
         NSLayoutConstraint.activate([
-            blurView.topAnchor.constraint(equalTo: topAnchor),
-            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            stack.topAnchor.constraint(equalTo: blurView.contentView.topAnchor, constant: 9),
-            stack.bottomAnchor.constraint(equalTo: blurView.contentView.bottomAnchor, constant: -9),
-            stack.leadingAnchor.constraint(equalTo: blurView.contentView.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: blurView.contentView.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: glassView.contentView.topAnchor, constant: 9),
+            stack.bottomAnchor.constraint(equalTo: glassView.contentView.bottomAnchor, constant: -9),
+            stack.leadingAnchor.constraint(equalTo: glassView.contentView.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: glassView.contentView.trailingAnchor, constant: -14),
 
             iconView.widthAnchor.constraint(equalToConstant: 17),
             iconView.heightAnchor.constraint(equalToConstant: 17),
@@ -6904,7 +6911,7 @@ private final class StageMeterHUDView: UIView {
 
 @MainActor
 private final class StageCapsuleHUDView: UIView {
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let glassView = LiquidGlassSurfaceView(variant: .clearOnMedia, cornerRadius: 16, isCapsule: true, interactive: false)
     private let label = UILabel()
 
     override init(frame: CGRect) {
@@ -6913,29 +6920,25 @@ private final class StageCapsuleHUDView: UIView {
         alpha = 0
         isHidden = true
 
-        blurView.overrideUserInterfaceStyle = .dark
-        blurView.applyContinuousCorners(15)
-        blurView.clipsToBounds = true
-        blurView.layer.borderWidth = 0.5
-        blurView.layer.borderColor = UIColor(white: 1.0, alpha: 0.18).cgColor
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(blurView)
+        glassView.isImmersiveDark = true
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
 
         label.font = Theme.Font.tabularMeta(size: 12.5, weight: .semibold)
         label.textColor = .white
         label.translatesAutoresizingMaskIntoConstraints = false
-        blurView.contentView.addSubview(label)
+        glassView.contentView.addSubview(label)
 
         NSLayoutConstraint.activate([
-            blurView.topAnchor.constraint(equalTo: topAnchor),
-            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            label.topAnchor.constraint(equalTo: blurView.contentView.topAnchor, constant: 7),
-            label.bottomAnchor.constraint(equalTo: blurView.contentView.bottomAnchor, constant: -7),
-            label.leadingAnchor.constraint(equalTo: blurView.contentView.leadingAnchor, constant: 14),
-            label.trailingAnchor.constraint(equalTo: blurView.contentView.trailingAnchor, constant: -14),
+            label.topAnchor.constraint(equalTo: glassView.contentView.topAnchor, constant: 7),
+            label.bottomAnchor.constraint(equalTo: glassView.contentView.bottomAnchor, constant: -7),
+            label.leadingAnchor.constraint(equalTo: glassView.contentView.leadingAnchor, constant: 14),
+            label.trailingAnchor.constraint(equalTo: glassView.contentView.trailingAnchor, constant: -14),
         ])
     }
 
@@ -6966,7 +6969,7 @@ private final class StageCapsuleHUDView: UIView {
 
 @MainActor
 private final class StageScrubPreviewHUDView: UIView {
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let glassView = LiquidGlassSurfaceView(variant: .clearOnMedia, cornerRadius: 16, isCapsule: false, interactive: false)
     private let timeLabel = UILabel()
     private let deltaLabel = UILabel()
     private let chapterLabel = UILabel()
@@ -6977,13 +6980,9 @@ private final class StageScrubPreviewHUDView: UIView {
         alpha = 0
         isHidden = true
 
-        blurView.overrideUserInterfaceStyle = .dark
-        blurView.applyContinuousCorners(12)
-        blurView.clipsToBounds = true
-        blurView.layer.borderWidth = 0.5
-        blurView.layer.borderColor = UIColor(white: 1.0, alpha: 0.18).cgColor
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(blurView)
+        glassView.isImmersiveDark = true
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
 
         timeLabel.font = Theme.Font.tabularMeta(size: 15, weight: .bold)
         timeLabel.textColor = .white
@@ -7007,18 +7006,18 @@ private final class StageScrubPreviewHUDView: UIView {
         stack.alignment = .center
         stack.spacing = 3
         stack.translatesAutoresizingMaskIntoConstraints = false
-        blurView.contentView.addSubview(stack)
+        glassView.contentView.addSubview(stack)
 
         NSLayoutConstraint.activate([
-            blurView.topAnchor.constraint(equalTo: topAnchor),
-            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            stack.topAnchor.constraint(equalTo: blurView.contentView.topAnchor, constant: 9),
-            stack.bottomAnchor.constraint(equalTo: blurView.contentView.bottomAnchor, constant: -9),
-            stack.leadingAnchor.constraint(equalTo: blurView.contentView.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: blurView.contentView.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: glassView.contentView.topAnchor, constant: 9),
+            stack.bottomAnchor.constraint(equalTo: glassView.contentView.bottomAnchor, constant: -9),
+            stack.leadingAnchor.constraint(equalTo: glassView.contentView.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: glassView.contentView.trailingAnchor, constant: -16),
             chapterLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 210),
         ])
     }

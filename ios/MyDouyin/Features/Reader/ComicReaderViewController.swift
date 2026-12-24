@@ -59,12 +59,12 @@ final class ComicReaderViewController: UIViewController {
     private let retryButton = UIButton(type: .system)
 
     // Persistent Minimal Status Pill (visible when HUD is hidden)
-    private let miniStatusPill = UIView()
+    private let miniStatusPill = LiquidGlassSurfaceView(variant: .clearOnMedia, isCapsule: true, interactive: false)
     private let miniStatusLabel = UILabel()
 
     // Top Floating HUD
     private let topHUD = UIView()
-    private let topHUDBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let topHUDBlur = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 24, isCapsule: false, interactive: false)
     private let backButton = UIButton(type: .system)
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
@@ -72,7 +72,7 @@ final class ComicReaderViewController: UIViewController {
 
     // Bottom Floating HUD
     private let bottomHUD = UIView()
-    private let bottomHUDBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let bottomHUDBlur = LiquidGlassSurfaceView(variant: .transientSheet, cornerRadius: Theme.LiquidGlass.Radius.sheet, isCapsule: false, interactive: false)
     private let modeSegment = UISegmentedControl(items: ComicReadingMode.allCases.map(\.label))
     private let prevChapterButton = UIButton(type: .system)
     private let pageSlider = UISlider()
@@ -385,32 +385,34 @@ final class ComicReaderViewController: UIViewController {
     }
 
     private func setupMiniStatusPill() {
-        miniStatusPill.backgroundColor = UIColor(white: 0.08, alpha: 0.72)
-        miniStatusPill.applyContinuousCorners(11)
+        miniStatusPill.isImmersiveDark = true
+        miniStatusPill.showsShadow = false
         miniStatusPill.isUserInteractionEnabled = false
         miniStatusPill.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(miniStatusPill)
 
         miniStatusLabel.font = Theme.Font.tabularMeta(size: 11, weight: .medium)
-        miniStatusLabel.textColor = UIColor(white: 1, alpha: 0.82)
+        miniStatusLabel.textColor = UIColor(white: 1, alpha: 0.88)
         miniStatusLabel.translatesAutoresizingMaskIntoConstraints = false
-        miniStatusPill.addSubview(miniStatusLabel)
+        miniStatusPill.contentView.addSubview(miniStatusLabel)
 
         NSLayoutConstraint.activate([
-            miniStatusPill.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-            miniStatusPill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+            miniStatusPill.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
+            miniStatusPill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
 
-            miniStatusLabel.topAnchor.constraint(equalTo: miniStatusPill.topAnchor, constant: 4),
-            miniStatusLabel.bottomAnchor.constraint(equalTo: miniStatusPill.bottomAnchor, constant: -4),
-            miniStatusLabel.leadingAnchor.constraint(equalTo: miniStatusPill.leadingAnchor, constant: 9),
-            miniStatusLabel.trailingAnchor.constraint(equalTo: miniStatusPill.trailingAnchor, constant: -9),
+            miniStatusLabel.topAnchor.constraint(equalTo: miniStatusPill.contentView.topAnchor, constant: 5),
+            miniStatusLabel.bottomAnchor.constraint(equalTo: miniStatusPill.contentView.bottomAnchor, constant: -5),
+            miniStatusLabel.leadingAnchor.constraint(equalTo: miniStatusPill.contentView.leadingAnchor, constant: 11),
+            miniStatusLabel.trailingAnchor.constraint(equalTo: miniStatusPill.contentView.trailingAnchor, constant: -11),
         ])
     }
 
     private func setupTopHUD() {
+        topHUD.backgroundColor = .clear
         topHUD.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topHUD)
 
+        topHUDBlur.isImmersiveDark = true
         topHUDBlur.translatesAutoresizingMaskIntoConstraints = false
         topHUD.addSubview(topHUDBlur)
 
@@ -419,7 +421,7 @@ final class ComicReaderViewController: UIViewController {
         row.alignment = .center
         row.spacing = 8
         row.translatesAutoresizingMaskIntoConstraints = false
-        topHUD.addSubview(row)
+        topHUDBlur.contentView.addSubview(row)
 
         configureIconButton(backButton, symbol: "chevron.backward", action: #selector(didTapBack))
         backButton.accessibilityLabel = "返回"
@@ -445,31 +447,37 @@ final class ComicReaderViewController: UIViewController {
         row.addArrangedSubview(titlesStack)
         row.addArrangedSubview(topTOCButton)
 
+        let topPreferredWidth = topHUD.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -24)
+        topPreferredWidth.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
-            topHUD.topAnchor.constraint(equalTo: view.topAnchor),
-            topHUD.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            topHUD.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topHUD.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            topHUD.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            topHUD.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            topHUD.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            topHUD.widthAnchor.constraint(lessThanOrEqualToConstant: 720),
+            topPreferredWidth,
 
             topHUDBlur.topAnchor.constraint(equalTo: topHUD.topAnchor),
             topHUDBlur.leadingAnchor.constraint(equalTo: topHUD.leadingAnchor),
             topHUDBlur.trailingAnchor.constraint(equalTo: topHUD.trailingAnchor),
             topHUDBlur.bottomAnchor.constraint(equalTo: topHUD.bottomAnchor),
 
-            row.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
-            row.leadingAnchor.constraint(equalTo: topHUD.leadingAnchor, constant: 8),
-            row.trailingAnchor.constraint(equalTo: topHUD.trailingAnchor, constant: -8),
-            row.bottomAnchor.constraint(equalTo: topHUD.bottomAnchor, constant: -8),
+            row.topAnchor.constraint(equalTo: topHUDBlur.contentView.topAnchor, constant: 5),
+            row.leadingAnchor.constraint(equalTo: topHUDBlur.contentView.leadingAnchor, constant: 8),
+            row.trailingAnchor.constraint(equalTo: topHUDBlur.contentView.trailingAnchor, constant: -8),
+            row.bottomAnchor.constraint(equalTo: topHUDBlur.contentView.bottomAnchor, constant: -5),
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
     }
 
     private func setupBottomHUD() {
-        bottomHUD.clipsToBounds = true
-        bottomHUD.applyContinuousCorners(Theme.Radius.sheet)
-        bottomHUD.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        bottomHUD.backgroundColor = .clear
+        bottomHUD.clipsToBounds = false
         bottomHUD.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomHUD)
 
+        bottomHUDBlur.isImmersiveDark = true
         bottomHUDBlur.translatesAutoresizingMaskIntoConstraints = false
         bottomHUD.addSubview(bottomHUDBlur)
 
@@ -477,7 +485,7 @@ final class ComicReaderViewController: UIViewController {
         stack.axis = .vertical
         stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
-        bottomHUD.addSubview(stack)
+        bottomHUDBlur.contentView.addSubview(stack)
 
         // Row 1: Reading Mode Segmented Control
         modeSegment.selectedSegmentIndex = ComicReadingMode.allCases.firstIndex(of: readingMode) ?? 0
@@ -570,27 +578,26 @@ final class ComicReaderViewController: UIViewController {
         stack.addArrangedSubview(dimmerRow)
         stack.addArrangedSubview(actionsRow)
 
-        let panelMaxWidth = stack.widthAnchor.constraint(lessThanOrEqualToConstant: 680)
-        let panelPreferredWidth = stack.widthAnchor.constraint(equalTo: bottomHUD.widthAnchor, constant: -36)
-        panelPreferredWidth.priority = UILayoutPriority(999)
+        let bottomPreferredWidth = bottomHUD.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -24)
+        bottomPreferredWidth.priority = UILayoutPriority(999)
 
         NSLayoutConstraint.activate([
-            bottomHUD.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bottomHUD.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bottomHUD.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottomHUD.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            bottomHUD.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            bottomHUD.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            bottomHUD.widthAnchor.constraint(lessThanOrEqualToConstant: 680),
+            bottomPreferredWidth,
+            bottomHUD.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
 
             bottomHUDBlur.topAnchor.constraint(equalTo: bottomHUD.topAnchor),
             bottomHUDBlur.leadingAnchor.constraint(equalTo: bottomHUD.leadingAnchor),
             bottomHUDBlur.trailingAnchor.constraint(equalTo: bottomHUD.trailingAnchor),
             bottomHUDBlur.bottomAnchor.constraint(equalTo: bottomHUD.bottomAnchor),
 
-            stack.topAnchor.constraint(equalTo: bottomHUD.topAnchor, constant: 14),
-            stack.centerXAnchor.constraint(equalTo: bottomHUD.centerXAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: bottomHUD.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: bottomHUD.trailingAnchor, constant: -18),
-            panelPreferredWidth,
-            panelMaxWidth,
-            stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: bottomHUDBlur.contentView.topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: bottomHUDBlur.contentView.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: bottomHUDBlur.contentView.trailingAnchor, constant: -18),
+            stack.bottomAnchor.constraint(equalTo: bottomHUDBlur.contentView.bottomAnchor, constant: -16),
         ])
     }
 
@@ -600,6 +607,10 @@ final class ComicReaderViewController: UIViewController {
         cfg.baseForegroundColor = .white
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
         button.configuration = cfg
+        button.configurationUpdateHandler = { btn in
+            btn.animateLiquidPress(btn.isHighlighted)
+        }
+        button.enablePadPointerInteraction(style: .highlight)
         button.addTarget(self, action: action, for: .touchUpInside)
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -609,8 +620,7 @@ final class ComicReaderViewController: UIViewController {
 
     private func configureBottomPill(_ button: UIButton, symbol: String, title: String, action: Selector) {
         var cfg = UIButton.Configuration.filled()
-        cfg.cornerStyle = .fixed
-        cfg.background.cornerRadius = 11
+        cfg.cornerStyle = .capsule
         cfg.baseBackgroundColor = UIColor(white: 1, alpha: 0.12)
         cfg.baseForegroundColor = .white
         cfg.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
@@ -618,7 +628,11 @@ final class ComicReaderViewController: UIViewController {
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 8)
         cfg.attributedTitle = AttributedString(title, attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13, weight: .semibold)]))
         button.configuration = cfg
-        button.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        button.configurationUpdateHandler = { btn in
+            btn.animateLiquidPress(btn.isHighlighted)
+        }
+        button.enablePadPointerInteraction(style: .highlight)
+        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         button.addTarget(self, action: action, for: .touchUpInside)
     }
 
@@ -784,16 +798,31 @@ final class ComicReaderViewController: UIViewController {
 
     private func setHUDVisible(_ visible: Bool, animated: Bool) {
         isHUDVisible = visible
+        topHUD.isUserInteractionEnabled = visible
+        bottomHUD.isUserInteractionEnabled = visible
         let changes = {
             self.topHUD.alpha = visible ? 1 : 0
-            self.topHUD.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: -16)
+            self.topHUD.transform = (visible || UIAccessibility.isReduceMotionEnabled)
+                ? .identity
+                : CGAffineTransform(translationX: 0, y: -14).scaledBy(x: 0.98, y: 0.98)
             self.bottomHUD.alpha = visible ? 1 : 0
-            self.bottomHUD.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 20)
+            self.bottomHUD.transform = (visible || UIAccessibility.isReduceMotionEnabled)
+                ? .identity
+                : CGAffineTransform(translationX: 0, y: 18).scaledBy(x: 0.98, y: 0.98)
             self.miniStatusPill.alpha = visible ? 0 : 1
             self.setNeedsStatusBarAppearanceUpdate()
         }
-        if animated {
-            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: changes)
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(
+                withDuration: Theme.LiquidGlass.Motion.releaseDuration,
+                delay: 0,
+                usingSpringWithDamping: visible ? Theme.LiquidGlass.Motion.releaseDamping : 0.86,
+                initialSpringVelocity: visible ? Theme.LiquidGlass.Motion.releaseVelocity : 0.2,
+                options: [.allowUserInteraction, .beginFromCurrentState],
+                animations: changes
+            )
+        } else if animated {
+            UIView.animate(withDuration: 0.16, delay: 0, options: [.beginFromCurrentState], animations: changes)
         } else {
             changes()
         }

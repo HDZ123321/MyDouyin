@@ -763,7 +763,7 @@ final class ShortFeedViewController: UIViewController {
         inlineCommentsContainer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(inlineCommentsContainer)
 
-        inlineCommentsDivider.backgroundColor = UIColor(white: 1.0, alpha: 0.12)
+        inlineCommentsDivider.backgroundColor = Theme.LiquidGlass.edgeGlintOnMedia
         inlineCommentsDivider.translatesAutoresizingMaskIntoConstraints = false
         inlineCommentsContainer.addSubview(inlineCommentsDivider)
 
@@ -910,13 +910,13 @@ final class ShortFeedViewController: UIViewController {
         let applyLayout = {
             self.view.layoutIfNeeded()
         }
-        if animated && view.window != nil {
+        if animated && view.window != nil && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(
-                withDuration: 0.30,
+                withDuration: Theme.LiquidGlass.Motion.releaseDuration,
                 delay: 0,
-                usingSpringWithDamping: 0.90,
-                initialSpringVelocity: 0.25,
-                options: [.curveEaseInOut, .allowUserInteraction]
+                usingSpringWithDamping: Theme.LiquidGlass.Motion.releaseDamping,
+                initialSpringVelocity: Theme.LiquidGlass.Motion.releaseVelocity,
+                options: [.allowUserInteraction, .beginFromCurrentState]
             ) {
                 applyLayout()
             }
@@ -944,13 +944,13 @@ final class ShortFeedViewController: UIViewController {
                 self.embeddedCommentsKey = ""
             }
         }
-        if animated && view.window != nil {
+        if animated && view.window != nil && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(
-                withDuration: 0.26,
+                withDuration: Theme.LiquidGlass.Motion.releaseDuration,
                 delay: 0,
-                usingSpringWithDamping: 0.92,
-                initialSpringVelocity: 0.15,
-                options: [.curveEaseInOut, .allowUserInteraction]
+                usingSpringWithDamping: 0.84,
+                initialSpringVelocity: 0.2,
+                options: [.allowUserInteraction, .beginFromCurrentState]
             ) {
                 self.view.layoutIfNeeded()
             } completion: { _ in
@@ -6415,12 +6415,11 @@ private final class ShortFeedTopScrimView: UIView {
     }
 }
 
-/// Circular glass control for standalone player top bar actions (Back / Clean Screen).
-/// Uses native Liquid Glass on iOS 26+ and falls back to frosted dark glass on iOS 17–25.
+/// Circular StyleKit Liquid Glass control for standalone player top bar actions (Back / Clean Screen).
 @MainActor
 private final class ShortFeedGlassCircleButton: UIControl {
-    private let effectView = UIVisualEffectView()
-    private let fallbackTint = UIView()
+    private let glassView = LiquidGlassSurfaceView(variant: .clearOnMedia, isCapsule: true, interactive: true)
+    private let activeTintOverlay = UIView()
     private let iconView = UIImageView()
     private var isActiveState = false
 
@@ -6428,51 +6427,46 @@ private final class ShortFeedGlassCircleButton: UIControl {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         overrideUserInterfaceStyle = .dark
+        backgroundColor = .clear
 
-        effectView.isUserInteractionEnabled = false
-        effectView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(effectView)
+        glassView.isImmersiveDark = true
+        glassView.showsShadow = false
+        glassView.isUserInteractionEnabled = false
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
 
-        fallbackTint.isUserInteractionEnabled = false
-        fallbackTint.translatesAutoresizingMaskIntoConstraints = false
-        effectView.contentView.addSubview(fallbackTint)
+        activeTintOverlay.isUserInteractionEnabled = false
+        activeTintOverlay.translatesAutoresizingMaskIntoConstraints = false
+        glassView.contentView.addSubview(activeTintOverlay)
 
         iconView.contentMode = .scaleAspectFit
         iconView.tintColor = .white
         iconView.isUserInteractionEnabled = false
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        effectView.contentView.addSubview(iconView)
+        glassView.contentView.addSubview(iconView)
 
         NSLayoutConstraint.activate([
-            effectView.topAnchor.constraint(equalTo: topAnchor),
-            effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            effectView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            fallbackTint.topAnchor.constraint(equalTo: effectView.contentView.topAnchor),
-            fallbackTint.leadingAnchor.constraint(equalTo: effectView.contentView.leadingAnchor),
-            fallbackTint.trailingAnchor.constraint(equalTo: effectView.contentView.trailingAnchor),
-            fallbackTint.bottomAnchor.constraint(equalTo: effectView.contentView.bottomAnchor),
+            activeTintOverlay.topAnchor.constraint(equalTo: glassView.contentView.topAnchor),
+            activeTintOverlay.leadingAnchor.constraint(equalTo: glassView.contentView.leadingAnchor),
+            activeTintOverlay.trailingAnchor.constraint(equalTo: glassView.contentView.trailingAnchor),
+            activeTintOverlay.bottomAnchor.constraint(equalTo: glassView.contentView.bottomAnchor),
 
-            iconView.centerXAnchor.constraint(equalTo: effectView.contentView.centerXAnchor),
-            iconView.centerYAnchor.constraint(equalTo: effectView.contentView.centerYAnchor),
+            iconView.centerXAnchor.constraint(equalTo: glassView.contentView.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: glassView.contentView.centerYAnchor),
         ])
 
         applyGlassStyle(active: false)
         setSymbol(systemName, active: false)
+        enablePadPointerInteraction(style: .highlight)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        if #unavailable(iOS 26.0) {
-            let radius = min(bounds.width, bounds.height) * 0.5
-            effectView.layer.cornerRadius = radius
-            effectView.clipsToBounds = true
-        }
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -6483,10 +6477,7 @@ private final class ShortFeedGlassCircleButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            UIView.animate(withDuration: 0.14, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.91, y: 0.91) : .identity
-                self.iconView.alpha = self.isHighlighted ? 0.72 : 1.0
-            }
+            animateLiquidPress(isHighlighted, dimAlpha: 0.84)
         }
     }
 
@@ -6502,75 +6493,44 @@ private final class ShortFeedGlassCircleButton: UIControl {
     }
 
     private func applyGlassStyle(active: Bool) {
-        if #available(iOS 26.0, *) {
-            let glass = UIGlassEffect(style: .clear)
-            glass.isInteractive = true
-            glass.tintColor = active
-                ? UIColor(white: 1.0, alpha: 0.24)
-                : UIColor(white: 0.06, alpha: 0.24)
-            effectView.effect = glass
-            effectView.cornerConfiguration = .capsule()
-            fallbackTint.isHidden = true
-        } else {
-            effectView.effect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-            effectView.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
-            effectView.layer.borderColor = UIColor(white: 1.0, alpha: active ? 0.30 : 0.20).cgColor
-            fallbackTint.isHidden = false
-            fallbackTint.backgroundColor = active
-                ? UIColor(white: 1.0, alpha: 0.16)
-                : UIColor(white: 0.06, alpha: 0.22)
-        }
+        activeTintOverlay.backgroundColor = active
+            ? UIColor(white: 1.0, alpha: 0.18)
+            : .clear
+        glassView.setFocusRingVisible(active)
     }
 }
 
-/// Unified capsule glass container for the modal player's center title / episode or mode badge.
+/// Unified StyleKit Liquid Glass capsule container for the modal player's center title / episode or mode badge.
 @MainActor
 private final class ShortFeedGlassCapsuleControl: UIControl {
-    private let effectView = UIVisualEffectView()
-    private let fallbackTint = UIView()
+    private let glassView: LiquidGlassSurfaceView
     private let interactive: Bool
 
-    var contentContainer: UIView { effectView.contentView }
+    var contentContainer: UIView { glassView.contentView }
 
     init(interactive: Bool) {
         self.interactive = interactive
+        self.glassView = LiquidGlassSurfaceView(variant: .clearOnMedia, isCapsule: true, interactive: interactive)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         overrideUserInterfaceStyle = .dark
+        backgroundColor = .clear
 
-        effectView.isUserInteractionEnabled = false
-        effectView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(effectView)
-
-        fallbackTint.isUserInteractionEnabled = false
-        fallbackTint.translatesAutoresizingMaskIntoConstraints = false
-        effectView.contentView.addSubview(fallbackTint)
+        glassView.isImmersiveDark = true
+        glassView.showsShadow = false
+        glassView.isUserInteractionEnabled = false
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassView)
 
         NSLayoutConstraint.activate([
-            effectView.topAnchor.constraint(equalTo: topAnchor),
-            effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            effectView.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            fallbackTint.topAnchor.constraint(equalTo: effectView.contentView.topAnchor),
-            fallbackTint.leadingAnchor.constraint(equalTo: effectView.contentView.leadingAnchor),
-            fallbackTint.trailingAnchor.constraint(equalTo: effectView.contentView.trailingAnchor),
-            fallbackTint.bottomAnchor.constraint(equalTo: effectView.contentView.bottomAnchor),
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
-        if #available(iOS 26.0, *) {
-            let glass = UIGlassEffect(style: .clear)
-            glass.isInteractive = interactive
-            glass.tintColor = UIColor(white: 0.06, alpha: 0.28)
-            effectView.effect = glass
-            effectView.cornerConfiguration = .capsule()
-            fallbackTint.isHidden = true
-        } else {
-            effectView.effect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-            effectView.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
-            effectView.layer.borderColor = UIColor(white: 1.0, alpha: 0.20).cgColor
-            fallbackTint.isHidden = false
-            fallbackTint.backgroundColor = UIColor(white: 0.06, alpha: 0.24)
+        if interactive {
+            enablePadPointerInteraction(style: .highlight)
         }
     }
 
@@ -6578,21 +6538,10 @@ private final class ShortFeedGlassCapsuleControl: UIControl {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        if #unavailable(iOS 26.0) {
-            effectView.layer.cornerRadius = min(bounds.width, bounds.height) * 0.5
-            effectView.clipsToBounds = true
-        }
-    }
-
     override var isHighlighted: Bool {
         didSet {
             guard interactive else { return }
-            UIView.animate(withDuration: 0.14, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.96, y: 0.96) : .identity
-                self.contentContainer.alpha = self.isHighlighted ? 0.78 : 1.0
-            }
+            animateLiquidPress(isHighlighted, dimAlpha: 0.86)
         }
     }
 }
