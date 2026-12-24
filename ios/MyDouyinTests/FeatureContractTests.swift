@@ -930,6 +930,40 @@ final class FeatureContractTests: XCTestCase {
         // 7. Image Disk Cache Limit Persistence
         testDefaults.set(ImageDiskCacheLimitOption.gb1.rawValue, forKey: ImageDiskCacheLimitOption.defaultsKey)
         XCTAssertEqual(ImageDiskCacheLimitOption.persisted(defaults: testDefaults), .gb1)
+
+        // 8. Regression: LongPlayerViewController view hierarchy & constraints must load without crashing
+        let store = AppStore.shared
+        let router = AppRouter(store: store)
+        for mode in [ModeID.bili, ModeID.youtube, ModeID.renren] {
+            let sample = MediaCard(
+                id: "test-\(mode.rawValue)-1", source: mode, title: "Test Video \(mode.label)", subtitle: "",
+                author: "Tester", authorId: "u1", aspect: .landscape, badge: "", categoryTag: "", score: "",
+                durationSec: 120, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: false,
+                viewerCountText: "", likeCountText: "", commentCountText: "", publishedText: "",
+                artworkMood: .slateCobalt, artworkMonogram: "T", coverURL: nil
+            )
+            let playerVC = LongPlayerViewController(card: sample, episodeIndex: 0, multiLive: false, store: store, router: router)
+            playerVC.loadViewIfNeeded()
+            playerVC.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
+            playerVC.view.layoutIfNeeded()
+            playerVC.stopForFloatingMiniClose()
+        }
+
+        // 9. Smoke-load all upgraded view controllers at iPad width to verify Auto Layout hierarchies
+        let smokeVCs: [UIViewController] = [
+            SettingsViewController(store: store, router: router),
+            LibraryViewController(store: store, router: router),
+            PluginMarketViewController(store: store, router: router),
+            ComicSourcesViewController(mode: fakeComicMode, store: store),
+            AudioPlayerViewController(store: store),
+            PrivacySecuritySettingsViewController(store: store),
+            NetworkHealthCheckViewController(),
+        ]
+        for vc in smokeVCs {
+            vc.loadViewIfNeeded()
+            vc.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
+            vc.view.layoutIfNeeded()
+        }
     }
 
     // MARK: - Helpers

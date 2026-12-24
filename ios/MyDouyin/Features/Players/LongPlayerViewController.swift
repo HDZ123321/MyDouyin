@@ -952,6 +952,7 @@ final class LongPlayerViewController: UIViewController {
         stageContainer.bringSubviewToFront(meterHUD)
         stageContainer.bringSubviewToFront(boostSpeedPill)
         stageContainer.bringSubviewToFront(scrubPreviewPill)
+        stageContainer.bringSubviewToFront(scrubThumbContainer)
         stageContainer.bringSubviewToFront(screenLockButton)
         stageContainer.bringSubviewToFront(centerPlayBadge)
         stageContainer.bringSubviewToFront(stageSpinner)
@@ -967,6 +968,17 @@ final class LongPlayerViewController: UIViewController {
 
         scrubPreviewPill.translatesAutoresizingMaskIntoConstraints = false
         stageContainer.addSubview(scrubPreviewPill)
+
+        scrubThumbContainer.isImmersiveDark = true
+        scrubThumbContainer.isHidden = true
+        scrubThumbContainer.alpha = 0
+        scrubThumbContainer.isUserInteractionEnabled = false
+        scrubThumbContainer.translatesAutoresizingMaskIntoConstraints = false
+        scrubThumbImageView.contentMode = .scaleAspectFill
+        scrubThumbImageView.clipsToBounds = true
+        scrubThumbImageView.translatesAutoresizingMaskIntoConstraints = false
+        scrubThumbContainer.contentView.addSubview(scrubThumbImageView)
+        stageContainer.addSubview(scrubThumbContainer)
 
         leftSeekRipple.translatesAutoresizingMaskIntoConstraints = false
         rightSeekRipple.translatesAutoresizingMaskIntoConstraints = false
@@ -1003,6 +1015,16 @@ final class LongPlayerViewController: UIViewController {
 
             scrubPreviewPill.centerXAnchor.constraint(equalTo: stageContainer.centerXAnchor),
             scrubPreviewPill.centerYAnchor.constraint(equalTo: stageContainer.centerYAnchor, constant: -10),
+
+            scrubThumbContainer.centerXAnchor.constraint(equalTo: stageContainer.centerXAnchor),
+            scrubThumbContainer.bottomAnchor.constraint(equalTo: scrubPreviewPill.topAnchor, constant: -10),
+            scrubThumbContainer.widthAnchor.constraint(equalToConstant: 176),
+            scrubThumbContainer.heightAnchor.constraint(equalToConstant: 100),
+
+            scrubThumbImageView.topAnchor.constraint(equalTo: scrubThumbContainer.contentView.topAnchor),
+            scrubThumbImageView.leadingAnchor.constraint(equalTo: scrubThumbContainer.contentView.leadingAnchor),
+            scrubThumbImageView.trailingAnchor.constraint(equalTo: scrubThumbContainer.contentView.trailingAnchor),
+            scrubThumbImageView.bottomAnchor.constraint(equalTo: scrubThumbContainer.contentView.bottomAnchor),
 
             NSLayoutConstraint(item: leftSeekRipple, attribute: .centerX, relatedBy: .equal, toItem: stageContainer, attribute: .centerX, multiplier: 0.44, constant: 0),
             leftSeekRipple.centerYAnchor.constraint(equalTo: stageContainer.centerYAnchor),
@@ -1082,28 +1104,6 @@ final class LongPlayerViewController: UIViewController {
         topBar.addArrangedSubview(pipButton)
         topBar.addArrangedSubview(sidePanelToggleButton)
         topBar.addArrangedSubview(moreButton)
-
-        scrubThumbContainer.isImmersiveDark = true
-        scrubThumbContainer.isHidden = true
-        scrubThumbContainer.alpha = 0
-        scrubThumbContainer.isUserInteractionEnabled = false
-        scrubThumbContainer.translatesAutoresizingMaskIntoConstraints = false
-        scrubThumbImageView.contentMode = .scaleAspectFill
-        scrubThumbImageView.clipsToBounds = true
-        scrubThumbImageView.translatesAutoresizingMaskIntoConstraints = false
-        scrubThumbContainer.contentView.addSubview(scrubThumbImageView)
-        stageContainer.addSubview(scrubThumbContainer)
-        NSLayoutConstraint.activate([
-            scrubThumbContainer.centerXAnchor.constraint(equalTo: stageContainer.centerXAnchor),
-            scrubThumbContainer.bottomAnchor.constraint(equalTo: scrubPreviewPill.topAnchor, constant: -10),
-            scrubThumbContainer.widthAnchor.constraint(equalToConstant: 176),
-            scrubThumbContainer.heightAnchor.constraint(equalToConstant: 100),
-
-            scrubThumbImageView.topAnchor.constraint(equalTo: scrubThumbContainer.contentView.topAnchor),
-            scrubThumbImageView.leadingAnchor.constraint(equalTo: scrubThumbContainer.contentView.leadingAnchor),
-            scrubThumbImageView.trailingAnchor.constraint(equalTo: scrubThumbContainer.contentView.trailingAnchor),
-            scrubThumbImageView.bottomAnchor.constraint(equalTo: scrubThumbContainer.contentView.bottomAnchor),
-        ])
 
         topBarTopConstraint = topBar.topAnchor.constraint(equalTo: hudOverlay.topAnchor, constant: 2)
         topBarLeadingConstraint = topBar.leadingAnchor.constraint(equalTo: hudOverlay.leadingAnchor, constant: 6)

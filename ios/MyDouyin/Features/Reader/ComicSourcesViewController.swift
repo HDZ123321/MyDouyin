@@ -667,12 +667,12 @@ final class ComicSourcesViewController: UIViewController {
     private func didTapCheckShelfUpdates() {
         guard !isCheckingUpdates else { return }
         isCheckingUpdates = true
-        tableView.reloadSections(IndexSet(integer: 0), with: .none)
+        tableView.reloadData()
         Task { [weak self] in
             guard let self else { return }
             defer {
                 self.isCheckingUpdates = false
-                self.tableView.reloadSections(IndexSet(integer: 0), with: .none)
+                self.tableView.reloadData()
             }
             do {
                 let items = try await self.store.checkComicShelfUpdates(mode: self.mode)

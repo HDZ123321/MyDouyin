@@ -156,6 +156,7 @@ final class AudioPlayerViewController: UIViewController {
         topBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topBar)
 
+        headerGlassPill.isUserInteractionEnabled = false
         headerGlassPill.translatesAutoresizingMaskIntoConstraints = false
         modeBadge.backgroundColor = .clear
         modeBadge.translatesAutoresizingMaskIntoConstraints = false
@@ -335,6 +336,7 @@ final class AudioPlayerViewController: UIViewController {
         utilityStack.spacing = 8
         utilityStack.translatesAutoresizingMaskIntoConstraints = false
 
+        controlsGlassCard.isUserInteractionEnabled = false
         controlsGlassCard.translatesAutoresizingMaskIntoConstraints = false
         nowPlayingContainer.addSubview(controlsGlassCard)
         nowPlayingContainer.addSubview(artworkShadowBox)

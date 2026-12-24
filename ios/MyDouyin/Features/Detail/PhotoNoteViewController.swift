@@ -520,6 +520,7 @@ final class PhotoNoteViewController: UIViewController {
         view.addSubview(bottomBar)
         let glassBackdrop = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 0, isCapsule: false, interactive: false)
         glassBackdrop.showsShadow = false
+        glassBackdrop.isUserInteractionEnabled = false
         glassBackdrop.translatesAutoresizingMaskIntoConstraints = false
         bottomBar.addSubview(glassBackdrop)
         NSLayoutConstraint.activate([
