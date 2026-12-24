@@ -792,6 +792,41 @@ final class FeatureContractTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testOneTapComicSourceSwitcherRoundRobinAndCrossChannelPersistence() {
+        // Round-robin cycles cleanly through enabled comic sources and wraps around.
+        let enabled = ["wnacg", "meiman_baozi", "dm5"]
+        XCTAssertEqual(BrowseViewController.nextComicSourceKey(currentKey: "wnacg", enabledKeys: enabled), "meiman_baozi")
+        XCTAssertEqual(BrowseViewController.nextComicSourceKey(currentKey: "meiman_baozi", enabledKeys: enabled), "dm5")
+        XCTAssertEqual(BrowseViewController.nextComicSourceKey(currentKey: "dm5", enabledKeys: enabled), "wnacg")
+        XCTAssertEqual(BrowseViewController.nextComicSourceKey(currentKey: nil, enabledKeys: enabled), "meiman_baozi")
+        XCTAssertEqual(BrowseViewController.nextComicSourceKey(currentKey: "unknown", enabledKeys: enabled), "meiman_baozi")
+        XCTAssertEqual(BrowseViewController.nextComicSourceKey(currentKey: "wnacg", enabledKeys: ["wnacg"]), "wnacg")
+        XCTAssertNil(BrowseViewController.nextComicSourceKey(currentKey: nil, enabledKeys: []))
+
+        // Preserves chosen comic source across explore/category channel switches when >= 2 sources are enabled.
+        XCTAssertEqual(
+            BrowseViewController.initialFilterForComicMode(activeSourceKey: "meiman_baozi", enabledSourceKeys: enabled, channelId: "explore"),
+            ["source": "meiman_baozi"]
+        )
+        XCTAssertEqual(
+            BrowseViewController.initialFilterForComicMode(activeSourceKey: "meiman_baozi", enabledSourceKeys: enabled, channelId: "category"),
+            ["source": "meiman_baozi"]
+        )
+        XCTAssertEqual(
+            BrowseViewController.initialFilterForComicMode(activeSourceKey: "meiman_baozi", enabledSourceKeys: enabled, channelId: "shelf"),
+            [:]
+        )
+        XCTAssertEqual(
+            BrowseViewController.initialFilterForComicMode(activeSourceKey: "disabled_src", enabledSourceKeys: enabled, channelId: "explore"),
+            [:]
+        )
+        XCTAssertEqual(
+            BrowseViewController.initialFilterForComicMode(activeSourceKey: "wnacg", enabledSourceKeys: ["wnacg"], channelId: "explore"),
+            [:]
+        )
+    }
+
     // MARK: - Helpers
 
     override func tearDown() {

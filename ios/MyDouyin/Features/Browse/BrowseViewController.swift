@@ -293,6 +293,9 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     private var displayedGridKey: FeedKey?
     private var douyinFilters: [String: [String: String]] = [:]
     private var feedTasks: [FeedKey: Task<Void, Never>] = [:]
+    private var enabledComicSourcesByMode: [ModeID: [ComicSourceMetaData]] = [:]
+    private var activeComicSourceByMode: [ModeID: String] = [:]
+    private var comicSourcesTask: Task<Void, Never>?
     private var diskStack: [DiskLocation] = []
     private var diskTask: Task<Void, Never>?
     private var renderedMode: ModeID?
@@ -317,6 +320,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     private let browseModePill = FloatingModePillButton()
     private let browseSidebarButton = FloatingHeaderActionButton()
     private let browseRightActionsStack = UIStackView()
+    private let browseComicSourceButton = FloatingHeaderActionButton()
     private let browseQuickActionButton = FloatingHeaderActionButton()
     private let browseSearchButton = FloatingHeaderActionButton()
     private var channelCollectionView: UICollectionView!
@@ -708,6 +712,14 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         browseLeadingStack.translatesAutoresizingMaskIntoConstraints = false
         browseTopRow.addSubview(browseLeadingStack)
 
+        browseComicSourceButton.addTarget(self, action: #selector(didTapCycleComicSource), for: .touchUpInside)
+        browseComicSourceButton.enablePadPointerInteraction(style: .highlight)
+        browseComicSourceButton.accessibilityIdentifier = "browse.comicSourceSwitcher"
+        browseComicSourceButton.isHidden = true
+        browseComicSourceButton.menuProvider = { [weak self] in
+            self?.makeComicSourceMenu()
+        }
+
         browseQuickActionButton.addTarget(self, action: #selector(didTapModeQuickAction), for: .touchUpInside)
         browseQuickActionButton.enablePadPointerInteraction(style: .highlight)
         browseSearchButton.addTarget(self, action: #selector(didTapSearch), for: .touchUpInside)
@@ -720,6 +732,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         browseRightActionsStack.axis = .horizontal
         browseRightActionsStack.alignment = .center
         browseRightActionsStack.spacing = 8
+        browseRightActionsStack.addArrangedSubview(browseComicSourceButton)
         browseRightActionsStack.addArrangedSubview(browseQuickActionButton)
         browseRightActionsStack.addArrangedSubview(browseSearchButton)
         browseRightActionsStack.setContentHuggingPriority(.required, for: .horizontal)
@@ -809,21 +822,44 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     }
 
     private func updateBrowseHeaderActions() {
-        switch store.activeMode {
+        let mode = store.activeMode
+        switch mode {
         case .live:
+            browseComicSourceButton.isHidden = true
             browseQuickActionButton.isHidden = false
             browseQuickActionButton.configure(symbolName: "plus", title: "添加")
             browseQuickActionButton.accessibilityLabel = "添加主播或开启多宫格同播"
         default:
-            if store.activeMode.capabilities.contains(.comicSources) {
+            if mode.capabilities.contains(.comicSources) {
+                let enabled = enabledComicSources(for: mode)
+                let showQuickSwitcher = enabled.count > 1
+                browseComicSourceButton.isHidden = !showQuickSwitcher
+                if showQuickSwitcher {
+                    let activeKey = resolvedActiveComicSourceKey(for: mode, enabled: enabled)
+                    let activeIndex = enabled.firstIndex(where: { $0.key == activeKey }) ?? 0
+                    let activeSource = enabled[activeIndex]
+                    let displayName = activeSource.name.isEmpty ? activeSource.key : activeSource.name
+                    let maxW: CGFloat = traitCollection.horizontalSizeClass == .regular ? 128 : 84
+                    browseComicSourceButton.configure(
+                        symbolName: "arrow.triangle.2.circlepath",
+                        title: displayName,
+                        maxTitleWidth: maxW
+                    )
+                    browseComicSourceButton.accessibilityLabel = "切换漫源：\(displayName)（\(activeIndex + 1)/\(enabled.count)），单击切下一个，长按选全部"
+                }
                 browseQuickActionButton.isHidden = false
-                browseQuickActionButton.configure(symbolName: "puzzlepiece.extension", title: "漫源管理")
+                browseQuickActionButton.configure(
+                    symbolName: "puzzlepiece.extension",
+                    title: showQuickSwitcher ? nil : "漫源管理"
+                )
                 browseQuickActionButton.accessibilityLabel = "漫源管理"
-            } else if store.activeMode.supportsPluginSettings {
+            } else if mode.supportsPluginSettings {
+                browseComicSourceButton.isHidden = true
                 browseQuickActionButton.isHidden = false
                 browseQuickActionButton.configure(symbolName: "gearshape.fill", title: nil)
                 browseQuickActionButton.accessibilityLabel = "插件设置"
             } else {
+                browseComicSourceButton.isHidden = true
                 browseQuickActionButton.isHidden = true
             }
         }
@@ -855,6 +891,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
         browseModePill.updateOverlayProgress(clamped)
         browseSidebarButton.updateOverlayProgress(clamped)
+        browseComicSourceButton.updateOverlayProgress(clamped)
         browseQuickActionButton.updateOverlayProgress(clamped)
         browseSearchButton.updateOverlayProgress(clamped)
         refreshControl.tintColor = (hasCinematicHero && clamped < 0.5) ? .white : Theme.textSecondary
@@ -1447,11 +1484,17 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
         channels = browseTabs(store.channels(for: mode))
         channelsError = nil
-        selectedFilter = mode == .douyin ? douyinFilters[activeChannel?.id ?? ""] ?? [:] : [:]
+        selectedFilter = initialFilter(for: mode, channelId: activeChannel?.id)
         lastSelectedChannelTap = nil
         filtersExpanded = Self.defaultFiltersExpanded(mode: mode, channelId: activeChannel?.id)
         diskStack = []
         loadChannels(for: mode)
+        if mode.capabilities.contains(.comicSources) {
+            refreshEnabledComicSources(for: mode)
+        } else {
+            comicSourcesTask?.cancel()
+            comicSourcesTask = nil
+        }
 
         reloadFeedContent(scrollToTop: scrollToTop)
     }
@@ -1523,7 +1566,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         let immersive = currentChannel?.kind.isImmersiveSwipe ?? (mode.isVerticalFeed || mode.content == .drama)
 
         if renderedMode != mode || renderedChannelId != currentChannel?.id {
-            selectedFilter = mode == .douyin ? douyinFilters[currentChannel?.id ?? ""] ?? [:] : [:]
+            selectedFilter = initialFilter(for: mode, channelId: currentChannel?.id)
             filtersExpanded = Self.defaultFiltersExpanded(mode: mode, channelId: currentChannel?.id)
             diskStack = []
         }
@@ -1658,6 +1701,9 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                     next.items = page.snapshot.gridItems
                     next.firstPageCount = page.snapshot.gridItems.count
                     self.lastFiltersByChannel[ChannelFilterScope(mode: key.mode, channelId: key.channelId)] = page.filters
+                    if key.mode == self.store.activeMode, key.mode.capabilities.contains(.comicSources) {
+                        self.updateBrowseHeaderActions()
+                    }
                     if key.filter.isEmpty {
                         self.store.saveFeedSnapshot(page, mode: key.mode, channelId: key.channelId)
                     }
@@ -1804,7 +1850,213 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         selectedFilter = Self.updatedFilter(selectedFilter, selecting: value, forKey: group.key, mode: store.activeMode)
         if store.activeMode == .douyin, let id = activeChannel?.id { douyinFilters[id] = selectedFilter }
+        if (store.activeMode.isComicMode || store.activeMode.capabilities.contains(.comicSources)), group.key == "source" {
+            rememberActiveComicSource(value, for: store.activeMode)
+            updateBrowseHeaderActions()
+        }
         reloadFeedContent(scrollToTop: false)
+    }
+
+    // MARK: - One-Tap Comic Source Switcher
+
+    private static func comicSourceDefaultsKey(for mode: ModeID) -> String {
+        "mydouyin.comic.activeSource.\(mode.rawValue)"
+    }
+
+    /// Returns the next comic source key in round-robin order (wrapping around to the first).
+    static func nextComicSourceKey(currentKey: String?, enabledKeys: [String]) -> String? {
+        guard !enabledKeys.isEmpty else { return nil }
+        guard enabledKeys.count > 1 else { return enabledKeys[0] }
+        if let currentKey, let idx = enabledKeys.firstIndex(of: currentKey) {
+            return enabledKeys[(idx + 1) % enabledKeys.count]
+        }
+        return enabledKeys[1]
+    }
+
+    /// Computes initial filter map for a comic mode channel, preserving the user's chosen comic source
+    /// across explore/category channel switches instead of resetting back to the first source.
+    static func initialFilterForComicMode(
+        activeSourceKey: String?,
+        enabledSourceKeys: [String],
+        channelId: String?
+    ) -> [String: String] {
+        guard channelId == "explore" || channelId == "category" || channelId == nil else { return [:] }
+        guard enabledSourceKeys.count > 1,
+              let key = activeSourceKey,
+              !key.isEmpty,
+              enabledSourceKeys.contains(key) else {
+            return [:]
+        }
+        return ["source": key]
+    }
+
+    private func initialFilter(for mode: ModeID, channelId: String?) -> [String: String] {
+        if mode == .douyin {
+            return douyinFilters[channelId ?? ""] ?? [:]
+        }
+        if mode.capabilities.contains(.comicSources) {
+            let enabled = enabledComicSources(for: mode)
+            let activeKey = persistedActiveComicSourceKey(for: mode)
+            return Self.initialFilterForComicMode(
+                activeSourceKey: activeKey,
+                enabledSourceKeys: enabled.map(\.key),
+                channelId: channelId
+            )
+        }
+        return [:]
+    }
+
+    private func enabledComicSources(for mode: ModeID) -> [ComicSourceMetaData] {
+        if let cached = enabledComicSourcesByMode[mode], !cached.isEmpty {
+            return cached
+        }
+        // Fallback to filterBar options already loaded by the current channel when source metadata is still warming.
+        if let chId = activeChannel?.id,
+           let groups = lastFiltersByChannel[ChannelFilterScope(mode: mode, channelId: chId)],
+           let srcGroup = groups.first(where: { $0.key == "source" }),
+           srcGroup.options.count > 1 {
+            return srcGroup.options.map { opt in
+                var meta = ComicSourceMetaData()
+                meta.key = opt.value
+                meta.name = opt.label
+                meta.enabled = true
+                return meta
+            }
+        }
+        return enabledComicSourcesByMode[mode] ?? []
+    }
+
+    private func persistedActiveComicSourceKey(for mode: ModeID) -> String? {
+        if let cached = activeComicSourceByMode[mode], !cached.isEmpty {
+            return cached
+        }
+        let saved = UserDefaults.standard.string(forKey: Self.comicSourceDefaultsKey(for: mode))
+        if let saved, !saved.isEmpty {
+            activeComicSourceByMode[mode] = saved
+            return saved
+        }
+        return nil
+    }
+
+    private func resolvedActiveComicSourceKey(for mode: ModeID, enabled: [ComicSourceMetaData]) -> String {
+        if let selected = selectedFilter["source"], enabled.contains(where: { $0.key == selected }) {
+            return selected
+        }
+        if let saved = persistedActiveComicSourceKey(for: mode), enabled.contains(where: { $0.key == saved }) {
+            return saved
+        }
+        return enabled.first?.key ?? ""
+    }
+
+    private func rememberActiveComicSource(_ key: String, for mode: ModeID) {
+        activeComicSourceByMode[mode] = key
+        UserDefaults.standard.set(key, forKey: Self.comicSourceDefaultsKey(for: mode))
+    }
+
+    private func refreshEnabledComicSources(for mode: ModeID) {
+        comicSourcesTask?.cancel()
+        comicSourcesTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let data = try await self.store.comicSources(mode: mode)
+                guard !Task.isCancelled else { return }
+                let enabled = data.sources.filter(\.enabled)
+                self.enabledComicSourcesByMode[mode] = enabled
+                guard self.store.activeMode == mode else { return }
+                if let saved = self.persistedActiveComicSourceKey(for: mode),
+                   !enabled.contains(where: { $0.key == saved }) {
+                    self.activeComicSourceByMode.removeValue(forKey: mode)
+                    UserDefaults.standard.removeObject(forKey: Self.comicSourceDefaultsKey(for: mode))
+                }
+                let desired = Self.initialFilterForComicMode(
+                    activeSourceKey: self.persistedActiveComicSourceKey(for: mode),
+                    enabledSourceKeys: enabled.map(\.key),
+                    channelId: self.activeChannel?.id
+                )
+                let needsSync = self.selectedFilter["source"] == nil && desired["source"] != nil
+                if needsSync, let desiredSource = desired["source"] {
+                    self.selectedFilter = Self.updatedFilter(self.selectedFilter, selecting: desiredSource, forKey: "source", mode: mode)
+                }
+                self.updateBrowseHeaderActions()
+                if needsSync {
+                    self.reloadFeedContent(scrollToTop: false)
+                }
+            } catch {
+                // Keep any previously loaded filter-derived source list if metadata fetch fails.
+            }
+        }
+    }
+
+    @objc private func didTapCycleComicSource() {
+        let mode = store.activeMode
+        guard mode.capabilities.contains(.comicSources) else { return }
+        let enabled = enabledComicSources(for: mode)
+        guard enabled.count > 1 else {
+            router.openComicSources(mode: mode, from: self)
+            return
+        }
+        let currentKey = resolvedActiveComicSourceKey(for: mode, enabled: enabled)
+        guard let nextKey = Self.nextComicSourceKey(currentKey: currentKey, enabledKeys: enabled.map(\.key)) else {
+            return
+        }
+        switchToComicSource(key: nextKey, announce: true)
+    }
+
+    private func switchToComicSource(key sourceKey: String, announce: Bool) {
+        let mode = store.activeMode
+        let enabled = enabledComicSources(for: mode)
+        guard let idx = enabled.firstIndex(where: { $0.key == sourceKey }) else { return }
+        let target = enabled[idx]
+        let displayName = target.name.isEmpty ? target.key : target.name
+
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        rememberActiveComicSource(sourceKey, for: mode)
+
+        // If the user is currently on the bookshelf tab, jump to explore so the switched source shows immediately.
+        if activeChannel?.id == "shelf", let explore = channels.first(where: { $0.id == "explore" }) ?? channels.first(where: { $0.id != "shelf" }) {
+            store.selectChannel(explore.id, for: mode)
+        }
+
+        selectedFilter = Self.updatedFilter(selectedFilter, selecting: sourceKey, forKey: "source", mode: mode)
+        updateBrowseHeaderActions()
+        reloadFeedContent(scrollToTop: true)
+        if announce {
+            ToastPresenter.show("已切换漫源：\(displayName)（\(idx + 1)/\(enabled.count)）", in: self)
+        }
+    }
+
+    private func makeComicSourceMenu() -> UIMenu? {
+        let mode = store.activeMode
+        guard mode.capabilities.contains(.comicSources) else { return nil }
+        let enabled = enabledComicSources(for: mode)
+        guard enabled.count > 1 else { return nil }
+        let activeKey = resolvedActiveComicSourceKey(for: mode, enabled: enabled)
+
+        let sourceActions: [UIAction] = enabled.map { src in
+            let title = src.name.isEmpty ? src.key : src.name
+            return UIAction(
+                title: title,
+                subtitle: src.version.isEmpty ? nil : "v\(src.version)",
+                state: src.key == activeKey ? .on : .off
+            ) { [weak self] _ in
+                self?.switchToComicSource(key: src.key, announce: true)
+            }
+        }
+        let cycleAction = UIAction(
+            title: "一键切下一个漫源",
+            image: UIImage(systemName: "arrow.triangle.2.circlepath")
+        ) { [weak self] _ in
+            self?.didTapCycleComicSource()
+        }
+        let manageAction = UIAction(
+            title: "漫源管理…",
+            image: UIImage(systemName: "puzzlepiece.extension")
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.router.openComicSources(mode: self.store.activeMode, from: self)
+        }
+        let toolsMenu = UIMenu(options: .displayInline, children: [cycleAction, manageAction])
+        return UIMenu(title: "切换漫画源", children: sourceActions + [toolsMenu])
     }
 
     private func mountOrReloadEmbeddedSwipe(
@@ -2746,12 +2998,18 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     override var canBecomeFirstResponder: Bool { traitCollection.userInterfaceIdiom == .pad }
 
     override var keyCommands: [UIKeyCommand]? {
-        guard channels.count > 1 else { return nil }
-        let prev = UIKeyCommand(title: "上一个频道", action: #selector(handleKeyPrevChannel), input: "[", modifierFlags: [.command])
-        let next = UIKeyCommand(title: "下一个频道", action: #selector(handleKeyNextChannel), input: "]", modifierFlags: [.command])
-        prev.wantsPriorityOverSystemBehavior = true
-        next.wantsPriorityOverSystemBehavior = true
-        return [prev, next]
+        var commands: [UIKeyCommand] = []
+        if channels.count > 1 {
+            commands.append(UIKeyCommand(title: "上一个频道", action: #selector(handleKeyPrevChannel), input: "[", modifierFlags: [.command]))
+            commands.append(UIKeyCommand(title: "下一个频道", action: #selector(handleKeyNextChannel), input: "]", modifierFlags: [.command]))
+        }
+        if store.activeMode.capabilities.contains(.comicSources),
+           enabledComicSources(for: store.activeMode).count > 1 {
+            commands.append(UIKeyCommand(title: "一键切换漫源", action: #selector(didTapCycleComicSource), input: "s", modifierFlags: [.command, .shift]))
+        }
+        guard !commands.isEmpty else { return nil }
+        commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return commands
     }
 
     @objc private func handleKeyPrevChannel() {
@@ -2840,9 +3098,11 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             feedStates[key] = nil
         }
         lastFiltersByChannel = lastFiltersByChannel.filter { $0.key.mode != mode }
+        enabledComicSourcesByMode.removeValue(forKey: mode)
         guard store.activeMode == mode else { return }
         selectedFilter.removeAll()
         filtersExpanded = Self.defaultFiltersExpanded(mode: mode, channelId: activeChannel?.id)
+        refreshEnabledComicSources(for: mode)
         loadChannels(for: mode)
         if let key = currentFeedKey {
             loadFeed(key, reset: true)
@@ -3992,6 +4252,8 @@ private final class FloatingModePillButton: UIControl {
 
 @MainActor
 private final class FloatingHeaderActionButton: UIControl {
+    var menuProvider: (() -> UIMenu?)?
+
     private let glassView = LiquidGlassSurfaceView(variant: .clearOnMedia, isCapsule: true, interactive: true)
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
@@ -4000,6 +4262,7 @@ private final class FloatingHeaderActionButton: UIControl {
     private var leadingConstraint: NSLayoutConstraint!
     private var trailingConstraint: NSLayoutConstraint!
     private var minWidthConstraint: NSLayoutConstraint!
+    private var maxTitleWidthConstraint: NSLayoutConstraint?
     private var overlayProgress: CGFloat = 0
 
     override init(frame: CGRect) {
@@ -4016,6 +4279,7 @@ private final class FloatingHeaderActionButton: UIControl {
         iconView.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.isHidden = true
         titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -4050,7 +4314,16 @@ private final class FloatingHeaderActionButton: UIControl {
         observeUserInterfaceStyleChange { view in
             view.applyColors()
         }
+        isContextMenuInteractionEnabled = true
         applyColors()
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let menu = menuProvider?() else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
     }
 
     required init?(coder: NSCoder) {
@@ -4067,14 +4340,21 @@ private final class FloatingHeaderActionButton: UIControl {
         }
     }
 
-    func configure(symbolName: String, title: String?) {
+    func configure(symbolName: String, title: String?, maxTitleWidth: CGFloat? = nil) {
         let cfg = UIImage.SymbolConfiguration(pointSize: title == nil ? 15 : 13, weight: .semibold)
         iconView.image = UIImage(systemName: symbolName, withConfiguration: cfg)
+        maxTitleWidthConstraint?.isActive = false
+        maxTitleWidthConstraint = nil
         if let title, !title.isEmpty {
             titleLabel.isHidden = false
             titleLabel.text = title
             leadingConstraint.constant = 12
             trailingConstraint.constant = -12
+            if let maxTitleWidth {
+                let c = titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: maxTitleWidth)
+                c.isActive = true
+                maxTitleWidthConstraint = c
+            }
         } else {
             titleLabel.isHidden = true
             titleLabel.text = nil
