@@ -937,14 +937,9 @@ final class CommentsSheetController: UIViewController {
     }
 
     private func reloadCommentRow(_ commentId: String) {
-        let rows = displayedComments
-        if let row = rows.firstIndex(where: { $0.id == commentId }),
-           tableView.numberOfRows(inSection: 0) == rows.count {
-            UIView.performWithoutAnimation {
-                tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
-            }
-        } else {
+        UIView.performWithoutAnimation {
             tableView.reloadData()
+            tableView.layoutIfNeeded()
         }
     }
 
