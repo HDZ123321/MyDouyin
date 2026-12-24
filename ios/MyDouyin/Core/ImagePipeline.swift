@@ -86,7 +86,7 @@ actor ImagePipeline {
     private var inFlight: [String: Task<UIImage, any Error>] = [:]
     private var activeCallers: [String: Int] = [:]
     private var prefetchKeys: Set<String> = []
-    private var memoryWarningObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
 
     init(
         diskDirectory: URL? = nil,
