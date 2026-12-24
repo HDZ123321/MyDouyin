@@ -62,6 +62,7 @@ const maxImageRedirects = 5
 var (
 	awsIPv6Metadata  = netip.MustParseAddr("fd00:ec2::254")
 	cloudIPv4MetaAlt = netip.MustParseAddr("100.100.100.200")
+	fakeIPv6Prefix   = netip.MustParsePrefix("fc00::/18")
 	errImageBlocked  = errBadRequest("图片地址指向本机或内网，已拒绝")
 )
 
@@ -94,7 +95,20 @@ func imageHostAddrs(ctx context.Context, host string, lan bool) ([]netip.Addr, e
 	if len(addrs) == 0 {
 		return nil, errImageBlocked
 	}
+	hasFakeIPv4 := false
+	if _, err := netip.ParseAddr(host); err != nil {
+		for _, a := range addrs {
+			if benchmarkPrefix.Contains(a.Unmap()) {
+				hasFakeIPv4 = true
+				break
+			}
+		}
+	}
 	for _, a := range addrs {
+		u := a.Unmap()
+		if hasFakeIPv4 && fakeIPv6Prefix.Contains(u) {
+			continue
+		}
 		if !imageAddrOK(a, lan) {
 			return nil, errImageBlocked
 		}

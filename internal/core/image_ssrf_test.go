@@ -106,6 +106,25 @@ func TestImageRefusesNamesResolvingToPrivateAddresses(t *testing.T) {
 	}
 }
 
+func TestImageAllowsTunnelFakeIPResolution(t *testing.T) {
+	// Single-stack IPv4 Fake-IP and dual-stack IPv4+IPv6 Fake-IP pass imageHostAddrs.
+	for _, answer := range []string{"198.18.0.11", "198.18.0.11,fc00::11"} {
+		fakeImageDNS(t, answer)
+		addrs, err := imageHostAddrs(context.Background(), "covers.example", false)
+		if err != nil {
+			t.Fatalf("answer %q: unexpected error: %v", answer, err)
+		}
+		if len(addrs) == 0 {
+			t.Fatalf("answer %q: got empty addrs", answer)
+		}
+	}
+	// Mixed Fake-IP + loopback must still be refused.
+	fakeImageDNS(t, "198.18.0.11,127.0.0.1")
+	if _, err := imageHostAddrs(context.Background(), "covers.example", false); err == nil {
+		t.Fatal("mixed Fake-IP + loopback must be refused")
+	}
+}
+
 // The dial resolves again and connects only to what that lookup checked, so a
 // name that turns private after the first check is still refused.
 func TestImageDialPinsCheckedAddresses(t *testing.T) {

@@ -16,8 +16,10 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -947,6 +949,64 @@ class SSRFProbeSource extends ComicSource {
 	}
 	if _, err := netProxied.doRequest(context.Background(), "GET", "http://10.0.0.1/internal", nil, nil, 1024); !errors.Is(err, ErrSSRFBlocked) {
 		t.Fatalf("expected ErrSSRFBlocked for private target even over proxy, got: %v", err)
+	}
+}
+
+func TestSSRFGuardAllowsDNSResolvedTunnelFakeIPAndBlocksLiteralFakeIP(t *testing.T) {
+	netStrict := newComicNetClient("", "ssrf_fakeip", "", false)
+	defer netStrict.Close()
+
+	// Direct literal Fake-IP URLs must remain blocked.
+	for _, literal := range []string{
+		"http://198.18.0.11/plugins/comic/wnacg.js",
+		"https://198.19.255.254/test",
+		"http://[fc00::11]/test",
+	} {
+		if _, err := netStrict.doRequest(context.Background(), "GET", literal, nil, nil, 1024); !errors.Is(err, ErrSSRFBlocked) {
+			t.Fatalf("literal Fake-IP %s: got err=%v, want ErrSSRFBlocked", literal, err)
+		}
+	}
+
+	origLookup := comicLookupNetIP
+	t.Cleanup(func() { comicLookupNetIP = origLookup })
+
+	dialer := &net.Dialer{Timeout: 50 * time.Millisecond}
+	dialFn := netStrict.safeDialContext(dialer)
+
+	// Public hostnames resolving to TUN Fake-IP (198.18.0.0/15 or fc00::/18)
+	// must NOT be rejected with ErrSSRFBlocked.
+	for _, resolved := range [][]netip.Addr{
+		{netip.MustParseAddr("198.18.0.11")},
+		{netip.MustParseAddr("198.18.0.11"), netip.MustParseAddr("fc00::11")},
+	} {
+		comicLookupNetIP = func(context.Context, string, string) ([]netip.Addr, error) {
+			return resolved, nil
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel() // cancel before TCP connect so dial returns context.Canceled, proving SSRF guard passed
+		_, err := dialFn(ctx, "tcp", "raw.githubusercontent.com:443")
+		if errors.Is(err, ErrSSRFBlocked) {
+			t.Fatalf("resolved %v for raw.githubusercontent.com must not trigger ErrSSRFBlocked: %v", resolved, err)
+		}
+	}
+
+	// Hostnames resolving to private/loopback/metadata/fd00 ULA (alone or mixed with Fake-IP)
+	// must still be blocked with ErrSSRFBlocked.
+	for _, blocked := range [][]netip.Addr{
+		{netip.MustParseAddr("127.0.0.1")},
+		{netip.MustParseAddr("198.18.0.11"), netip.MustParseAddr("127.0.0.1")},
+		{netip.MustParseAddr("10.0.0.1")},
+		{netip.MustParseAddr("169.254.169.254")},
+		{netip.MustParseAddr("fd00:ec2::254")},
+		{netip.MustParseAddr("fd12:3456:789a::1")},
+	} {
+		comicLookupNetIP = func(context.Context, string, string) ([]netip.Addr, error) {
+			return blocked, nil
+		}
+		_, err := dialFn(context.Background(), "tcp", "evil.example:443")
+		if !errors.Is(err, ErrSSRFBlocked) {
+			t.Fatalf("resolved %v for evil.example: got err=%v, want ErrSSRFBlocked", blocked, err)
+		}
 	}
 }
 

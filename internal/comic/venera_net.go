@@ -76,6 +76,12 @@ func validateComicProxyURL(raw string) error {
 
 var (
 	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+	// TUN Fake-IP pools used by Clash/Mihomo, Shadowrocket, Surge, Loon,
+	// Quantumult X, Stash, and Sing-box on iOS/iPadOS/macOS/Windows.
+	// Only allowed when a non-local domain name resolves via system DNS;
+	// literal IP URLs targeting these prefixes remain blocked by isPublicIP.
+	fakeIPv4Prefix = netip.MustParsePrefix("198.18.0.0/15")
+	fakeIPv6Prefix = netip.MustParsePrefix("fc00::/18")
 	// Additional special-use / documentation / benchmark / cloud metadata ranges.
 	blockedSpecialPrefixes = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/8"),
@@ -93,7 +99,21 @@ var (
 		netip.MustParsePrefix("ff00::/8"),     // IPv6 multicast
 		netip.MustParsePrefix("fd00:ec2::/32"), // AWS IPv6 metadata
 	}
+	// comicLookupNetIP resolves target hostnames before dialing; tests may swap it.
+	comicLookupNetIP = net.DefaultResolver.LookupNetIP
 )
+
+// isTunnelFakeIP reports whether addr falls inside the synthetic Fake-IP ranges
+// assigned by local TUN VPN clients (198.18.0.0/15 or fc00::/18) for remote
+// domain names. Disjoint from RFC 1918 LAN, loopback, link-local, CGNAT, and
+// fd00::/8 local/cloud-metadata IPv6 ranges.
+func isTunnelFakeIP(addr netip.Addr) bool {
+	ip := addr.Unmap()
+	if !ip.IsValid() {
+		return false
+	}
+	return fakeIPv4Prefix.Contains(ip) || fakeIPv6Prefix.Contains(ip)
+}
 
 // isPublicIP reports whether addr is a globally routable unicast address.
 func isPublicIP(addr netip.Addr) bool {
@@ -1078,7 +1098,10 @@ func (c *comicNetClient) safeDialContext(dialer *net.Dialer) func(ctx context.Co
 			}
 			return dialer.DialContext(ctx, network, addr)
 		}
-		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if isLocalHostname(host) {
+			return nil, fmt.Errorf("%w: %s", ErrSSRFBlocked, host)
+		}
+		ips, err := comicLookupNetIP(ctx, "ip", host)
 		if err != nil {
 			return nil, err
 		}
@@ -1087,7 +1110,7 @@ func (c *comicNetClient) safeDialContext(dialer *net.Dialer) func(ctx context.Co
 		}
 		var allowed []netip.Addr
 		for _, ip := range ips {
-			if !isPublicIP(ip) {
+			if !isPublicIP(ip) && !isTunnelFakeIP(ip) {
 				return nil, fmt.Errorf("%w: %s resolved to %s", ErrSSRFBlocked, host, ip.String())
 			}
 			allowed = append(allowed, ip)
