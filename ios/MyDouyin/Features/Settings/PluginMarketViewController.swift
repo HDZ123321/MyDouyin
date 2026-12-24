@@ -13,6 +13,8 @@ final class PluginMarketViewController: UIViewController {
 
     private let store: AppStore
     private let router: AppRouting
+    private let headerGlass = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 20, isCapsule: false, interactive: false)
+    private let headerLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private var content: Content = .loading
 
@@ -32,7 +34,18 @@ final class PluginMarketViewController: UIViewController {
         navigationItem.largeTitleDisplayMode = .never
         view.backgroundColor = Theme.canvas
 
+        headerGlass.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(headerGlass)
+        headerLabel.text = "插件市场 · 即装即用，支持独立设置与隐私加锁"
+        headerLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+        headerLabel.textColor = Theme.textSecondary
+        headerLabel.numberOfLines = 2
+        headerLabel.translatesAutoresizingMaskIntoConstraints = false
+        headerGlass.contentView.addSubview(headerLabel)
+
         tableView.backgroundColor = Theme.canvas
+        tableView.separatorColor = Theme.hairline
+        tableView.cellLayoutMarginsFollowReadableWidth = true
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(PluginMarketCell.self, forCellReuseIdentifier: PluginMarketCell.reuseId)
@@ -42,7 +55,16 @@ final class PluginMarketViewController: UIViewController {
         tableView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            headerGlass.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            headerGlass.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            headerGlass.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+
+            headerLabel.topAnchor.constraint(equalTo: headerGlass.contentView.topAnchor, constant: 11),
+            headerLabel.leadingAnchor.constraint(equalTo: headerGlass.contentView.leadingAnchor, constant: 14),
+            headerLabel.trailingAnchor.constraint(equalTo: headerGlass.contentView.trailingAnchor, constant: -14),
+            headerLabel.bottomAnchor.constraint(equalTo: headerGlass.contentView.bottomAnchor, constant: -11),
+
+            tableView.topAnchor.constraint(equalTo: headerGlass.bottomAnchor, constant: 6),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),

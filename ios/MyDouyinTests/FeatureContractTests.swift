@@ -827,6 +827,111 @@ final class FeatureContractTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testAllAroundUpgradesContracts() throws {
+        // 1. Clipboard Smart Link & BV code detector
+        let bv = try XCTUnwrap(ClipboardLinkDetector.parse("快看这个视频 BV1xx411c7mD 太绝了"))
+        XCTAssertEqual(bv.targetMode, .bili)
+        XCTAssertEqual(bv.searchQuery, "BV1xx411c7mD")
+
+        let dy = try XCTUnwrap(ClipboardLinkDetector.parse("0.25 复制打开抖音 https://v.douyin.com/iRNBTest/ 看看"))
+        XCTAssertEqual(dy.targetMode, .douyin)
+
+        let yt = try XCTUnwrap(ClipboardLinkDetector.parse("https://youtu.be/dQw4w9WgXcQ"))
+        XCTAssertEqual(yt.targetMode, .youtube)
+
+        let comicLink = try XCTUnwrap(ClipboardLinkDetector.parse("https://www.twmanga.com/comic/bianfuxia"))
+        XCTAssertEqual(comicLink.badgeLabel, "漫画")
+        XCTAssertNil(ClipboardLinkDetector.parse("普通文本没有链接"))
+
+        // 2. iPad Comic Double-Page Spread Layout Planner (cover offset + wide splash detection)
+        let slots = ComicSpreadLayoutBuilder.buildSlots(
+            pageCount: 6,
+            measuredAspects: [
+                0: 1.4, // Cover (single due to coverOffset)
+                1: 1.4, // Pair (1, 2)
+                2: 1.4,
+                3: 0.68, // Wide splash page (landscape) -> single full spread
+                4: 1.4, // Pair (4, 5)
+                5: 1.4,
+            ],
+            useDoubleSpread: true,
+            coverOffset: true
+        )
+        XCTAssertEqual(slots.map(\.pageIndices), [[0], [1, 2], [3], [4, 5]])
+
+        let singleSlots = ComicSpreadLayoutBuilder.buildSlots(
+            pageCount: 3,
+            measuredAspects: [:],
+            useDoubleSpread: false,
+            coverOffset: true
+        )
+        XCTAssertEqual(singleSlots.map(\.pageIndices), [[0], [1], [2]])
+
+        // 3. Comic Source Drag-Reorder Persistence
+        let testDefaults = UserDefaults(suiteName: "MyDouyin.AllAroundTest.\(UUID().uuidString)")!
+        let comicMode = ModeID(rawValue: "comic")
+        var sA = ComicSourceMetaData(); sA.key = "wnacg"; sA.name = "紳士漫畫"; sA.enabled = true
+        var sB = ComicSourceMetaData(); sB.key = "meiman_baozi"; sB.name = "美漫中文"; sB.enabled = true
+        var sC = ComicSourceMetaData(); sC.key = "dm5"; sC.name = "动漫屋"; sC.enabled = true
+        ComicSourceOrderStore.saveOrder(["meiman_baozi", "wnacg"], for: comicMode, defaults: testDefaults)
+        let reordered = ComicSourceOrderStore.ordered([sA, sB, sC], for: comicMode, defaults: testDefaults)
+        XCTAssertEqual(reordered.map(\.key), ["meiman_baozi", "wnacg", "dm5"])
+
+        // 4. Custom Danmaku Blocklist (keyword + /regex/)
+        DanmakuCustomBlocklistStore.clear()
+        DanmakuCustomBlocklistStore.add("剧透")
+        DanmakuCustomBlocklistStore.add("/^233+$/")
+        var dm1 = CoreDanmakuItem(); dm1.timeSec = 1; dm1.text = "前方剧透预警"; dm1.color = "#ffffff"; dm1.mode = 1
+        var dm2 = CoreDanmakuItem(); dm2.timeSec = 2; dm2.text = "233333"; dm2.color = "#ffffff"; dm2.mode = 1
+        var dm3 = CoreDanmakuItem(); dm3.timeSec = 3; dm3.text = "高能名场面"; dm3.color = "#ffffff"; dm3.mode = 1
+        let filtered = DanmakuFilter.apply([dm1, dm2, dm3], blocklist: [])
+        XCTAssertEqual(filtered.map(\.text), ["高能名场面"])
+        DanmakuCustomBlocklistStore.clear()
+
+        // 5. Multi-Source Comic Search Section Splitting
+        let pluginJSON = #"{"id":"comic_test_split","label":"漫画","shortLabel":"漫","brandName":"漫画","group":"readListen","isPlugin":true,"capabilities":["comicSources"]}"#
+        let pluginInfo = try JSONDecoder().decode(CoreModeInfo.self, from: Data(pluginJSON.utf8))
+        ModeRegistry.shared.update(plugins: [pluginInfo], iconURL: { _ in nil })
+        defer { ModeRegistry.shared.reset() }
+        let fakeComicMode = ModeID(rawValue: "comic_test_split")
+        let c1 = MediaCard(
+            id: "wnacg:1001", source: fakeComicMode, title: "Batman A", subtitle: "",
+            author: "", authorId: "", aspect: .portrait, badge: "", categoryTag: "", score: "",
+            durationSec: 0, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true,
+            viewerCountText: "", likeCountText: "", commentCountText: "", publishedText: "",
+            artworkMood: .slateCobalt, artworkMonogram: "B", coverURL: nil
+        )
+        let c2 = MediaCard(
+            id: "meiman_baozi:bianfuxia", source: fakeComicMode, title: "蝙蝠侠", subtitle: "",
+            author: "", authorId: "", aspect: .portrait, badge: "", categoryTag: "", score: "",
+            durationSec: 0, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true,
+            viewerCountText: "", likeCountText: "", commentCountText: "", publishedText: "",
+            artworkMood: .slateCobalt, artworkMonogram: "蝙", coverURL: nil
+        )
+        let merged = SearchSectionData(id: "sec-comic", source: fakeComicMode, title: "漫画", items: [c1, c2])
+        let split = SearchViewController.splitMultiSourceComicSections([merged])
+        XCTAssertEqual(split.count, 2)
+        XCTAssertTrue(split[0].title.contains("wnacg"))
+        XCTAssertTrue(split[1].title.contains("meiman_baozi"))
+
+        // 6. Privacy Incognito & Per-Module Lock state
+        let privacy = PrivacySecurityManager(defaults: testDefaults)
+        XCTAssertFalse(privacy.isIncognitoEnabled)
+        privacy.isIncognitoEnabled = true
+        XCTAssertTrue(privacy.isIncognitoEnabled)
+        privacy.toggleLock(for: comicMode)
+        XCTAssertTrue(privacy.isModeLocked(comicMode))
+        privacy.markUnlocked(scopeKey: "mode:\(comicMode.rawValue)")
+        XCTAssertFalse(privacy.isModeLocked(comicMode))
+        privacy.lockOnBackground()
+        XCTAssertTrue(privacy.isModeLocked(comicMode))
+
+        // 7. Image Disk Cache Limit Persistence
+        testDefaults.set(ImageDiskCacheLimitOption.gb1.rawValue, forKey: ImageDiskCacheLimitOption.defaultsKey)
+        XCTAssertEqual(ImageDiskCacheLimitOption.persisted(defaults: testDefaults), .gb1)
+    }
+
     // MARK: - Helpers
 
     override func tearDown() {

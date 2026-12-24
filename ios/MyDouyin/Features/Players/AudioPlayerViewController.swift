@@ -41,9 +41,12 @@ final class AudioPlayerViewController: UIViewController {
     private let skipForwardButton = UIButton(type: .system)
 
     private let speedButton = UIButton(type: .system)
+    private let soundPresetButton = UIButton(type: .system)
     private let sleepTimerButton = UIButton(type: .system)
     private let downloadButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
+    private let controlsGlassCard = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 24, isCapsule: false, interactive: false)
+    private let headerGlassPill = LiquidGlassSurfaceView(variant: .tintedChrome, isCapsule: true, interactive: false)
     /// The offline download could not start (its file is gone); said once the sheet is up.
     private var offlineStartFailed = false
 
@@ -153,10 +156,16 @@ final class AudioPlayerViewController: UIViewController {
         topBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topBar)
 
-        modeBadge.backgroundColor = Theme.surfaceElevated
-        modeBadge.applyContinuousCorners(16)
-        modeBadge.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
+        headerGlassPill.translatesAutoresizingMaskIntoConstraints = false
+        modeBadge.backgroundColor = .clear
         modeBadge.translatesAutoresizingMaskIntoConstraints = false
+        modeBadge.addSubview(headerGlassPill)
+        NSLayoutConstraint.activate([
+            headerGlassPill.topAnchor.constraint(equalTo: modeBadge.topAnchor),
+            headerGlassPill.leadingAnchor.constraint(equalTo: modeBadge.leadingAnchor),
+            headerGlassPill.trailingAnchor.constraint(equalTo: modeBadge.trailingAnchor),
+            headerGlassPill.bottomAnchor.constraint(equalTo: modeBadge.bottomAnchor),
+        ])
 
         ModeIcon.apply(audioSource, to: modeIconView)
         modeIconView.contentMode = .scaleAspectFit
@@ -306,6 +315,10 @@ final class AudioPlayerViewController: UIViewController {
         configureUtilityButton(speedButton, symbol: "gauge.with.needle", title: "1.0x")
         speedButton.addTarget(self, action: #selector(didTapSpeedCycle), for: .touchUpInside)
 
+        configureUtilityButton(soundPresetButton, symbol: "waveform.badge.magnifyingglass", title: "音效")
+        soundPresetButton.showsMenuAsPrimaryAction = true
+        rebuildSoundEnhancementMenu()
+
         configureUtilityButton(sleepTimerButton, symbol: "moon.zzz", title: "定时")
         sleepTimerButton.showsMenuAsPrimaryAction = true
         rebuildSleepTimerMenu()
@@ -316,12 +329,14 @@ final class AudioPlayerViewController: UIViewController {
         configureUtilityButton(shareButton, symbol: "square.and.arrow.up", title: "分享")
         shareButton.addTarget(self, action: #selector(didTapShare), for: .touchUpInside)
 
-        let utilityStack = UIStackView(arrangedSubviews: [speedButton, sleepTimerButton, downloadButton, shareButton])
+        let utilityStack = UIStackView(arrangedSubviews: [speedButton, soundPresetButton, sleepTimerButton, downloadButton, shareButton])
         utilityStack.axis = .horizontal
         utilityStack.distribution = .fillEqually
-        utilityStack.spacing = Theme.Space.md
+        utilityStack.spacing = 8
         utilityStack.translatesAutoresizingMaskIntoConstraints = false
 
+        controlsGlassCard.translatesAutoresizingMaskIntoConstraints = false
+        nowPlayingContainer.addSubview(controlsGlassCard)
         nowPlayingContainer.addSubview(artworkShadowBox)
         nowPlayingContainer.addSubview(trackTitleLabel)
         nowPlayingContainer.addSubview(albumSubtitleLabel)
@@ -330,6 +345,13 @@ final class AudioPlayerViewController: UIViewController {
         nowPlayingContainer.addSubview(remainingLabel)
         nowPlayingContainer.addSubview(transportStack)
         nowPlayingContainer.addSubview(utilityStack)
+
+        NSLayoutConstraint.activate([
+            controlsGlassCard.topAnchor.constraint(equalTo: scrubber.topAnchor, constant: -14),
+            controlsGlassCard.leadingAnchor.constraint(equalTo: nowPlayingContainer.leadingAnchor, constant: 16),
+            controlsGlassCard.trailingAnchor.constraint(equalTo: nowPlayingContainer.trailingAnchor, constant: -16),
+            controlsGlassCard.bottomAnchor.constraint(equalTo: utilityStack.bottomAnchor, constant: 12),
+        ])
 
         NSLayoutConstraint.activate([
             nowPlayingContainer.topAnchor.constraint(equalTo: segmentedControl.bottomAnchor, constant: Theme.Space.lg),
@@ -652,6 +674,54 @@ final class AudioPlayerViewController: UIViewController {
             return comps[0] * 3600 + comps[1] * 60 + comps[2]
         }
         return 0
+    }
+
+    private func rebuildSoundEnhancementMenu() {
+        let manager = AudioPlaybackManager.shared
+        let presetActions = AudioSoundPreset.allCases.map { preset in
+            UIAction(
+                title: preset.title,
+                state: manager.soundPreset == preset ? .on : .off
+            ) { [weak self] _ in
+                AudioPlaybackManager.shared.setSoundPreset(preset)
+                self?.rebuildSoundEnhancementMenu()
+                ToastPresenter.show("音频预设已切换：\(preset.title)", in: self)
+            }
+        }
+        let savedSec = Int(manager.savedSilenceSeconds)
+        let trimSubtitle = savedSec > 0 ? "已累计省时 \(savedSec) 秒" : "自动压缩空白停顿，省时约 15%"
+        let trimAction: UIAction
+        let trimHandler: UIActionHandler = { [weak self] _ in
+            let next = !AudioPlaybackManager.shared.trimSilenceEnabled
+            AudioPlaybackManager.shared.setTrimSilenceEnabled(next)
+            self?.rebuildSoundEnhancementMenu()
+            ToastPresenter.show(next ? "已开启跳过静音停顿（睡前定时同步支持 15 秒渐弱淡出）" : "已关闭跳过静音停顿", in: self)
+        }
+        if #available(iOS 16.0, *) {
+            trimAction = UIAction(
+                title: manager.trimSilenceEnabled ? "跳过静音停顿（开启）" : "跳过静音停顿",
+                subtitle: trimSubtitle,
+                image: UIImage(systemName: "waveform.path.ecg"),
+                state: manager.trimSilenceEnabled ? .on : .off,
+                handler: trimHandler
+            )
+        } else {
+            trimAction = UIAction(
+                title: manager.trimSilenceEnabled ? "跳过静音停顿（开启）" : "跳过静音停顿",
+                image: UIImage(systemName: "waveform.path.ecg"),
+                discoverabilityTitle: trimSubtitle,
+                state: manager.trimSilenceEnabled ? .on : .off,
+                handler: trimHandler
+            )
+        }
+        soundPresetButton.menu = UIMenu(title: "听书音效增强", children: [
+            UIMenu(title: "人声与护耳预设", options: .displayInline, children: presetActions),
+            trimAction,
+        ])
+        var cfg = soundPresetButton.configuration
+        let active = manager.soundPreset != .natural || manager.trimSilenceEnabled
+        cfg?.baseForegroundColor = active ? accentColor : Theme.textPrimary
+        soundPresetButton.configuration = cfg
     }
 
     private func rebuildSleepTimerMenu() {

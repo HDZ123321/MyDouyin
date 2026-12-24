@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 
 /// Typed navigation actions shared across every feature screen.
@@ -36,11 +37,21 @@ protocol AppRouting: AnyObject {
     func switchToTab(_ tab: AppTab)
     func registerLongPlayer(_ player: LongPlayerViewController)
     func restoreLongPlayerFromPiP(_ player: LongPlayerViewController, completion: @escaping (Bool) -> Void)
+    func minimizeLongPlayerToFloatingWindow(_ controller: LongPlayerViewController, player: AVPlayer, card: MediaCard)
+    func expandFloatingVideoPlayer()
+    func closeFloatingVideoPlayer()
+    func handleClipboardLink(_ link: ClipboardDetectedLink)
+    func openNewWindow(mode: ModeID?)
     @discardableResult
     func handleIncomingURL(_ url: URL) -> Bool
 }
 
 extension AppRouting {
+    func minimizeLongPlayerToFloatingWindow(_ controller: LongPlayerViewController, player: AVPlayer, card: MediaCard) {}
+    func expandFloatingVideoPlayer() {}
+    func closeFloatingVideoPlayer() {}
+    func handleClipboardLink(_ link: ClipboardDetectedLink) {}
+    func openNewWindow(mode: ModeID?) {}
     func openShortFeed(items: [MediaCard], startIndex: Int, from presenter: UIViewController) {
         openShortFeed(items: items, startIndex: startIndex, kind: .shortVideo, from: presenter)
     }
@@ -64,6 +75,7 @@ final class AppRouter: AppRouting {
     let store: AppStore
     weak var shell: MainShellController?
     private weak var activeLongPlayer: LongPlayerViewController?
+    private var minimizedLongPlayer: LongPlayerViewController?
 
     init(store: AppStore) {
         self.store = store
@@ -187,6 +199,9 @@ final class AppRouter: AppRouting {
     }
 
     func openLongPlayer(card: MediaCard, episodeIndex: Int?, multiLive: Bool = false, from presenter: UIViewController) {
+        if minimizedLongPlayer != nil {
+            closeFloatingVideoPlayer()
+        }
         let vc = LongPlayerViewController(card: card, episodeIndex: episodeIndex, multiLive: multiLive, store: store, router: self)
         activeLongPlayer = vc
         vc.installSlideBackTransition()
@@ -335,6 +350,70 @@ final class AppRouter: AppRouting {
 
     func registerLongPlayer(_ player: LongPlayerViewController) {
         activeLongPlayer = player
+    }
+
+    func minimizeLongPlayerToFloatingWindow(_ controller: LongPlayerViewController, player: AVPlayer, card: MediaCard) {
+        minimizedLongPlayer = controller
+        activeLongPlayer = controller
+        shell?.showFloatingMiniVideo(
+            player: player,
+            card: card,
+            onExpand: { [weak self] in
+                self?.expandFloatingVideoPlayer()
+            },
+            onClose: { [weak self] in
+                self?.closeFloatingVideoPlayer()
+            }
+        )
+        controller.dismiss(animated: true)
+    }
+
+    func expandFloatingVideoPlayer() {
+        guard let controller = minimizedLongPlayer, let shell else { return }
+        minimizedLongPlayer = nil
+        shell.hideFloatingMiniVideo()
+        controller.restoreFromInAppFloatingMiniPlayer()
+        var presenter: UIViewController = shell
+        while let presented = presenter.presentedViewController, presented !== controller {
+            presenter = presented
+        }
+        if presenter === controller { return }
+        controller.installSlideBackTransition()
+        presenter.present(controller, animated: true)
+    }
+
+    func closeFloatingVideoPlayer() {
+        let existing = minimizedLongPlayer
+        minimizedLongPlayer = nil
+        shell?.hideFloatingMiniVideo()
+        existing?.stopForFloatingMiniClose()
+    }
+
+    func handleClipboardLink(_ link: ClipboardDetectedLink) {
+        if let url = URL(string: link.urlString), url.scheme?.lowercased() == "mydouyin" {
+            _ = handleIncomingURL(url)
+            return
+        }
+        if let targetMode = link.targetMode, store.isInstalled(targetMode) {
+            store.selectMode(targetMode)
+        }
+        shell?.selectTab(.search)
+        DispatchQueue.main.async { [weak self] in
+            self?.shell?.searchController?.openSearch(query: link.searchQuery)
+        }
+    }
+
+    func openNewWindow(mode: ModeID?) {
+        let activity = NSUserActivity(activityType: "dev.margbug.mydouyin.openWindow")
+        if let mode {
+            activity.userInfo = ["mode": mode.rawValue]
+        }
+        if #available(iOS 17.0, *) {
+            let request = UISceneSessionActivationRequest(role: .windowApplication, userActivity: activity)
+            UIApplication.shared.activateSceneSession(for: request) { _ in }
+        } else {
+            UIApplication.shared.requestSceneSessionActivation(nil, userActivity: activity, options: nil, errorHandler: nil)
+        }
     }
 
     func restoreLongPlayerFromPiP(_ player: LongPlayerViewController, completion: @escaping (Bool) -> Void) {

@@ -1,6 +1,54 @@
 import UIKit
 import WebKit
 
+/// Persists user-defined comic source order per mode; drives both the Comic Sources list
+/// and the Browse one-tap comic source round-robin switcher.
+enum ComicSourceOrderStore {
+    private static func key(for mode: ModeID) -> String {
+        "MyDouyin.comic.sourceOrder.\(mode.rawValue)"
+    }
+
+    static func savedOrder(for mode: ModeID, defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: key(for: mode)) ?? []
+    }
+
+    static func saveOrder(_ keys: [String], for mode: ModeID, defaults: UserDefaults = .standard) {
+        defaults.set(keys, forKey: key(for: mode))
+    }
+
+    static func ordered(_ sources: [ComicSourceMetaData], for mode: ModeID, defaults: UserDefaults = .standard) -> [ComicSourceMetaData] {
+        let order = savedOrder(for: mode, defaults: defaults)
+        guard !order.isEmpty else { return sources }
+        var rank: [String: Int] = [:]
+        for (idx, k) in order.enumerated() {
+            rank[k] = idx
+        }
+        return sources.enumerated().sorted { lhs, rhs in
+            let r1 = rank[lhs.element.key] ?? (order.count + lhs.offset)
+            let r2 = rank[rhs.element.key] ?? (order.count + rhs.offset)
+            return r1 < r2
+        }.map(\.element)
+    }
+}
+
+/// Real-time latency probe result for an installed comic source.
+enum ComicSourceLatencyState: Equatable, Sendable {
+    case testing
+    case reachable(ms: Int)
+    case unreachable(String)
+
+    var badgeText: String {
+        switch self {
+        case .testing: return "测速中…"
+        case .reachable(let ms):
+            let tier = ms < 500 ? "快" : (ms < 1500 ? "中" : "慢")
+            return "\(tier) \(ms)ms"
+        case .unreachable(let reason):
+            return "不可达(\(reason))"
+        }
+    }
+}
+
 /// Per-source network routing mode matching `comic.SourceMeta.NetworkMode`.
 enum ComicNetworkRouteMode: String, CaseIterable, Sendable {
     case global
@@ -140,6 +188,20 @@ final class ComicSourcesViewController: UIViewController {
         case repo(ComicRepoSubscriptionData)
     }
 
+    private enum FilterTab: Int, CaseIterable {
+        case all = 0
+        case installed = 1
+        case updatable = 2
+
+        var title: String {
+            switch self {
+            case .all: return "全部"
+            case .installed: return "已安装"
+            case .updatable: return "可更新"
+            }
+        }
+    }
+
     private let mode: ModeID
     private let store: AppStore
 
@@ -147,12 +209,65 @@ final class ComicSourcesViewController: UIViewController {
     private var sections: [SectionKind] = []
     private var isLoading = false
     private var isCheckingUpdates = false
+    private var isProbingLatency = false
     private var busyKeys: Set<String> = []
+    private var searchQuery: String = ""
+    private var selectedFilterTab: FilterTab = .all
+    private var latencyByKey: [String: ComicSourceLatencyState] = [:]
 
+    private let toolbarGlass = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 20, isCapsule: false, interactive: false)
+    private let searchField = UITextField()
+    private let filterSegment = UISegmentedControl(items: FilterTab.allCases.map(\.title))
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private let refreshControl = UIRefreshControl()
+    private var sortBarButton: UIBarButtonItem!
+    private var speedTestBarButton: UIBarButtonItem!
 
     private var accentColor: UIColor { Theme.accent(for: mode) }
+
+    private var filteredInstalledSources: [ComicSourceMetaData] {
+        let ordered = ComicSourceOrderStore.ordered(data.sources, for: mode)
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return ordered.filter { src in
+            if !q.isEmpty {
+                let hay = "\(src.name) \(src.key) \(src.description)".lowercased()
+                if !hay.contains(q) { return false }
+            }
+            if selectedFilterTab == .updatable {
+                return hasAvailableUpdate(for: src)
+            }
+            return true
+        }
+    }
+
+    private func filteredRepoEntries(for repo: ComicRepoSubscriptionData) -> [ComicRepoSourceEntryData] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return repo.sources.filter { entry in
+            if !q.isEmpty {
+                let hay = "\(entry.name) \(entry.key) \(entry.description)".lowercased()
+                if !hay.contains(q) { return false }
+            }
+            if selectedFilterTab == .installed {
+                return data.sources.contains(where: { $0.key == entry.key })
+            }
+            if selectedFilterTab == .updatable {
+                guard let installed = data.sources.first(where: { $0.key == entry.key }) else { return false }
+                return !entry.version.isEmpty && entry.version != installed.version
+            }
+            return true
+        }
+    }
+
+    private func hasAvailableUpdate(for installed: ComicSourceMetaData) -> Bool {
+        for repo in data.repos {
+            if let entry = repo.sources.first(where: { $0.key == installed.key }),
+               !entry.version.isEmpty,
+               entry.version != installed.version {
+                return true
+            }
+        }
+        return false
+    }
 
     init(mode: ModeID, store: AppStore) {
         self.mode = mode
@@ -187,9 +302,26 @@ final class ComicSourcesViewController: UIViewController {
         ])
         let addItem = UIBarButtonItem(image: UIImage(systemName: "plus"), menu: addMenu)
         addItem.accessibilityLabel = "添加源仓库或漫源"
-        navigationItem.rightBarButtonItem = addItem
+        speedTestBarButton = UIBarButtonItem(
+            image: UIImage(systemName: "speedometer"),
+            style: .plain,
+            target: self,
+            action: #selector(didTapProbeAllLatency)
+        )
+        speedTestBarButton.accessibilityLabel = "一键测速所有漫源"
+        sortBarButton = UIBarButtonItem(
+            title: "排序",
+            style: .plain,
+            target: self,
+            action: #selector(didTapToggleSort)
+        )
+        navigationItem.rightBarButtonItems = [addItem, speedTestBarButton, sortBarButton]
+
+        setupLiquidGlassToolbar()
 
         tableView.backgroundColor = Theme.canvas
+        tableView.separatorColor = Theme.hairline
+        tableView.cellLayoutMarginsFollowReadableWidth = true
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "ActionCell")
@@ -201,7 +333,11 @@ final class ComicSourcesViewController: UIViewController {
         view.addSubview(tableView)
 
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            toolbarGlass.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            toolbarGlass.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            toolbarGlass.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+
+            tableView.topAnchor.constraint(equalTo: toolbarGlass.bottomAnchor, constant: 8),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -209,6 +345,131 @@ final class ComicSourcesViewController: UIViewController {
 
         rebuildSections()
         loadSources()
+    }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let cmds: [UIKeyCommand] = [
+            UIKeyCommand(title: "搜索漫源", action: #selector(didTapFocusSearchKey), input: "f", modifierFlags: .command),
+            UIKeyCommand(title: "刷新漫源", action: #selector(handlePullToRefresh), input: "r", modifierFlags: .command),
+            UIKeyCommand(title: "一键测速", action: #selector(didTapProbeAllLatency), input: "t", modifierFlags: .command),
+        ]
+        cmds.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return cmds
+    }
+
+    private func setupLiquidGlassToolbar() {
+        toolbarGlass.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(toolbarGlass)
+
+        searchField.placeholder = "筛选漫源名称、关键字或描述…"
+        searchField.font = .systemFont(ofSize: 14, weight: .regular)
+        searchField.textColor = Theme.textPrimary
+        searchField.clearButtonMode = .whileEditing
+        searchField.returnKeyType = .search
+        searchField.leftViewMode = .always
+        let icon = UIImageView(image: UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)))
+        icon.tintColor = Theme.textSecondary
+        icon.contentMode = .center
+        icon.frame = CGRect(x: 0, y: 0, width: 32, height: 24)
+        searchField.leftView = icon
+        searchField.backgroundColor = Theme.surface
+        searchField.applyContinuousCorners(12)
+        searchField.addTarget(self, action: #selector(handleSearchChanged), for: .editingChanged)
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+
+        filterSegment.selectedSegmentIndex = 0
+        filterSegment.addTarget(self, action: #selector(handleFilterTabChanged), for: .valueChanged)
+        filterSegment.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = UIStackView(arrangedSubviews: [searchField, filterSegment])
+        stack.axis = .vertical
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        toolbarGlass.contentView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            searchField.heightAnchor.constraint(equalToConstant: 36),
+            stack.topAnchor.constraint(equalTo: toolbarGlass.contentView.topAnchor, constant: 10),
+            stack.leadingAnchor.constraint(equalTo: toolbarGlass.contentView.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: toolbarGlass.contentView.trailingAnchor, constant: -12),
+            stack.bottomAnchor.constraint(equalTo: toolbarGlass.contentView.bottomAnchor, constant: -10),
+        ])
+    }
+
+    @objc private func didTapFocusSearchKey() {
+        searchField.becomeFirstResponder()
+    }
+
+    @objc private func handleSearchChanged() {
+        searchQuery = searchField.text ?? ""
+        rebuildSections()
+    }
+
+    @objc private func handleFilterTabChanged() {
+        selectedFilterTab = FilterTab(rawValue: filterSegment.selectedSegmentIndex) ?? .all
+        rebuildSections()
+    }
+
+    @objc private func didTapToggleSort() {
+        let next = !tableView.isEditing
+        tableView.setEditing(next, animated: true)
+        sortBarButton.title = next ? "完成" : "排序"
+        if next {
+            ToastPresenter.show("拖动右侧把手调整漫源顺序，同步生效于一键切源", in: self)
+        }
+    }
+
+    @objc private func didTapProbeAllLatency() {
+        guard !isProbingLatency else { return }
+        let sources = ComicSourceOrderStore.ordered(data.sources, for: mode)
+        guard !sources.isEmpty else {
+            ToastPresenter.show("暂未安装可测速的漫源", in: self)
+            return
+        }
+        isProbingLatency = true
+        for s in sources {
+            latencyByKey[s.key] = .testing
+        }
+        tableView.reloadData()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await withTaskGroup(of: (String, ComicSourceLatencyState).self) { group in
+                for src in sources {
+                    let key = src.key
+                    let urlStr = src.siteUrl.isEmpty ? src.url : src.siteUrl
+                    group.addTask {
+                        guard let url = URL(string: urlStr) else {
+                            return (key, .unreachable("无地址"))
+                        }
+                        var req = URLRequest(url: url)
+                        req.httpMethod = "HEAD"
+                        req.timeoutInterval = 5
+                        let start = Date()
+                        do {
+                            let (_, resp) = try await URLSession.shared.data(for: req)
+                            let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                            if let http = resp as? HTTPURLResponse {
+                                if (200..<400).contains(http.statusCode) {
+                                    return (key, .reachable(ms: ms))
+                                }
+                                return (key, .unreachable("HTTP \(http.statusCode)"))
+                            }
+                            return (key, .reachable(ms: ms))
+                        } catch {
+                            return (key, .unreachable("超时"))
+                        }
+                    }
+                }
+                for await (key, state) in group {
+                    self.latencyByKey[key] = state
+                    self.tableView.reloadData()
+                }
+            }
+            self.isProbingLatency = false
+            ToastPresenter.show("已完成 \(sources.count) 个漫源连通性测速", in: self)
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -219,9 +480,17 @@ final class ComicSourcesViewController: UIViewController {
     // MARK: - Data
 
     private func rebuildSections() {
-        var built: [SectionKind] = [.actions, .installedSources]
-        for repo in data.repos {
-            built.append(.repo(repo))
+        var built: [SectionKind] = []
+        if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selectedFilterTab == .all {
+            built.append(.actions)
+        }
+        built.append(.installedSources)
+        if selectedFilterTab != .installed {
+            for repo in data.repos {
+                if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !filteredRepoEntries(for: repo).isEmpty {
+                    built.append(.repo(repo))
+                }
+            }
         }
         sections = built
         tableView.reloadData()
@@ -442,9 +711,9 @@ extension ComicSourcesViewController: UITableViewDataSource, UITableViewDelegate
         case .actions:
             return 3
         case .installedSources:
-            return max(data.sources.count, 1)
+            return max(filteredInstalledSources.count, 1)
         case .repo(let repo):
-            return max(repo.sources.count, 1)
+            return max(filteredRepoEntries(for: repo).count, 1)
         }
     }
 
@@ -453,7 +722,8 @@ extension ComicSourcesViewController: UITableViewDataSource, UITableViewDelegate
         case .actions:
             return "快捷操作"
         case .installedSources:
-            return "已安装漫源（\(data.sources.count)）"
+            let count = filteredInstalledSources.count
+            return tableView.isEditing ? "已安装漫源（\(count)）· 拖动排序决定一键切源顺序" : "已安装漫源（\(count)）"
         case .repo:
             return nil
         }
@@ -505,11 +775,12 @@ extension ComicSourcesViewController: UITableViewDataSource, UITableViewDelegate
             return cell
 
         case .installedSources:
-            if data.sources.isEmpty {
+            let list = filteredInstalledSources
+            if list.isEmpty {
                 let cell = tableView.dequeueReusableCell(withIdentifier: "ActionCell", for: indexPath)
                 var cfg = cell.defaultContentConfiguration()
-                cfg.text = "暂未安装漫源"
-                cfg.secondaryText = "先在上方订阅 Venera 源仓库或导入单个 .js 漫源"
+                cfg.text = searchQuery.isEmpty ? "暂未安装漫源" : "没有匹配的已安装漫源"
+                cfg.secondaryText = searchQuery.isEmpty ? "先在上方订阅 Venera 源仓库或导入单个 .js 漫源" : "试试清空筛选条件或切换到全部标签"
                 cfg.textProperties.color = Theme.textSecondary
                 cfg.secondaryTextProperties.color = Theme.textTertiary
                 cell.contentConfiguration = cfg
@@ -522,17 +793,18 @@ extension ComicSourcesViewController: UITableViewDataSource, UITableViewDelegate
                 withIdentifier: ComicInstalledSourceCell.reuseId,
                 for: indexPath
             ) as? ComicInstalledSourceCell else { return UITableViewCell() }
-            let source = data.sources[indexPath.row]
-            cell.configure(source: source, accent: accentColor) { [weak self] enabled in
+            let source = list[indexPath.row]
+            cell.configure(source: source, accent: accentColor, latency: latencyByKey[source.key]) { [weak self] enabled in
                 self?.toggleSourceEnabled(key: source.key, enabled: enabled)
             }
             return cell
 
         case .repo(let repo):
-            if repo.sources.isEmpty {
+            let entries = filteredRepoEntries(for: repo)
+            if entries.isEmpty {
                 let cell = tableView.dequeueReusableCell(withIdentifier: "ActionCell", for: indexPath)
                 var cfg = cell.defaultContentConfiguration()
-                cfg.text = "仓库中暂无漫源"
+                cfg.text = searchQuery.isEmpty ? "仓库中暂无漫源" : "该仓库无匹配漫源"
                 cfg.textProperties.color = Theme.textSecondary
                 cell.contentConfiguration = cfg
                 cell.accessoryType = .none
@@ -544,7 +816,7 @@ extension ComicSourcesViewController: UITableViewDataSource, UITableViewDelegate
                 withIdentifier: ComicRepoSourceCell.reuseId,
                 for: indexPath
             ) as? ComicRepoSourceCell else { return UITableViewCell() }
-            let entry = repo.sources[indexPath.row]
+            let entry = entries[indexPath.row]
             let installed = data.sources.first(where: { $0.key == entry.key })
             let busy = busyKeys.contains(entry.key) || busyKeys.contains(entry.url)
             cell.configure(entry: entry, installed: installed, isBusy: busy, accent: accentColor) { [weak self] in
@@ -558,6 +830,32 @@ extension ComicSourcesViewController: UITableViewDataSource, UITableViewDelegate
         }
     }
 
+    func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
+        if case .installedSources = sections[indexPath.section] {
+            return filteredInstalledSources.count > 1 && searchQuery.isEmpty && selectedFilterTab == .all
+        }
+        return false
+    }
+
+    func tableView(_ tableView: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle {
+        .none
+    }
+
+    func tableView(_ tableView: UITableView, shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool {
+        false
+    }
+
+    func tableView(_ tableView: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
+        guard case .installedSources = sections[sourceIndexPath.section],
+              case .installedSources = sections[destinationIndexPath.section] else { return }
+        var ordered = ComicSourceOrderStore.ordered(data.sources, for: mode)
+        guard ordered.indices.contains(sourceIndexPath.row), ordered.indices.contains(destinationIndexPath.row) else { return }
+        let moved = ordered.remove(at: sourceIndexPath.row)
+        ordered.insert(moved, at: destinationIndexPath.row)
+        ComicSourceOrderStore.saveOrder(ordered.map(\.key), for: mode)
+        NotificationCenter.default.post(name: .myDouyinModeDidChange, object: store)
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         switch sections[indexPath.section] {
@@ -568,11 +866,13 @@ extension ComicSourcesViewController: UITableViewDataSource, UITableViewDelegate
             default: didTapCheckShelfUpdates()
             }
         case .installedSources:
-            guard data.sources.indices.contains(indexPath.row) else { return }
-            openSourceConfig(data.sources[indexPath.row])
+            let list = filteredInstalledSources
+            guard list.indices.contains(indexPath.row) else { return }
+            openSourceConfig(list[indexPath.row])
         case .repo(let repo):
-            guard repo.sources.indices.contains(indexPath.row) else { return }
-            let entry = repo.sources[indexPath.row]
+            let entries = filteredRepoEntries(for: repo)
+            guard entries.indices.contains(indexPath.row) else { return }
+            let entry = entries[indexPath.row]
             if let installed = data.sources.first(where: { $0.key == entry.key }) {
                 openSourceConfig(installed)
             } else if !entry.url.isEmpty {
@@ -585,9 +885,10 @@ extension ComicSourcesViewController: UITableViewDataSource, UITableViewDelegate
         _ tableView: UITableView,
         trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
     ) -> UISwipeActionsConfiguration? {
+        let list = filteredInstalledSources
         guard case .installedSources = sections[indexPath.section],
-              data.sources.indices.contains(indexPath.row) else { return nil }
-        let source = data.sources[indexPath.row]
+              list.indices.contains(indexPath.row) else { return nil }
+        let source = list[indexPath.row]
         let delete = UIContextualAction(style: .destructive, title: "卸载") { [weak self] _, _, done in
             self?.removeSource(source)
             done(true)
@@ -1982,11 +2283,12 @@ private final class ComicInstalledSourceCell: UITableViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(source: ComicSourceMetaData, accent: UIColor, onToggle: @escaping (Bool) -> Void) {
+    func configure(source: ComicSourceMetaData, accent: UIColor, latency: ComicSourceLatencyState? = nil, onToggle: @escaping (Bool) -> Void) {
         self.onToggle = onToggle
         titleLabel.text = source.name.isEmpty ? source.key : source.name
 
         var tags: [String] = []
+        if let latency { tags.append(latency.badgeText) }
         if !source.version.isEmpty { tags.append("v\(source.version)") }
         if source.signedIn { tags.append("已登录") }
         if source.hasExplore { tags.append("发现") }

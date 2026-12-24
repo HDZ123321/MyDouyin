@@ -11,11 +11,12 @@ enum AppPlatformChrome {
     static func configureGlobalAppearances() {
         let navStandard = UINavigationBarAppearance()
         navStandard.configureWithDefaultBackground()
+        navStandard.backgroundEffect = UIBlurEffect(style: .systemChromeMaterial)
         navStandard.backgroundColor = Theme.LiquidGlass.tintedSurface
         navStandard.shadowColor = Theme.LiquidGlass.edgeStroke
         navStandard.titleTextAttributes = [
             .foregroundColor: Theme.textPrimary,
-            .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
+            .font: UIFont.systemFont(ofSize: 17, weight: .bold),
         ]
         navStandard.largeTitleTextAttributes = [
             .foregroundColor: Theme.textPrimary,
@@ -23,7 +24,7 @@ enum AppPlatformChrome {
         ]
 
         let navScrollEdge = UINavigationBarAppearance()
-        navScrollEdge.configureWithTransparentBackground()
+        navScrollEdge.configureWithOpaqueBackground()
         navScrollEdge.backgroundColor = Theme.canvas
         navScrollEdge.shadowColor = .clear
         navScrollEdge.titleTextAttributes = navStandard.titleTextAttributes
@@ -95,11 +96,27 @@ enum AppPlatformChrome {
             modifierFlags: .command
         )
         refreshCommand.discoverabilityTitle = "刷新当前推荐或信息流"
+        let newWindowCommand = UIKeyCommand(
+            title: "新建窗口",
+            image: UIImage(systemName: "plus.rectangle.on.rectangle"),
+            action: #selector(AppDelegate.myDouyinNewWindow(_:)),
+            input: "n",
+            modifierFlags: .command
+        )
+        newWindowCommand.discoverabilityTitle = "在 iPadOS 分屏或台前调度中打开第二个窗口"
+        let incognitoCommand = UIKeyCommand(
+            title: "切换无痕浏览",
+            image: UIImage(systemName: "eye.slash"),
+            action: #selector(AppDelegate.myDouyinToggleIncognito(_:)),
+            input: "i",
+            modifierFlags: [.command, .shift]
+        )
+        incognitoCommand.discoverabilityTitle = "开启或关闭无痕浏览（不记录历史与搜索）"
         let searchMenu = UIMenu(
             title: "",
             identifier: UIMenu.Identifier("dev.margbug.mydouyin.menu.search"),
             options: .displayInline,
-            children: [quickSearchCommand, refreshCommand]
+            children: [newWindowCommand, quickSearchCommand, refreshCommand, incognitoCommand]
         )
         builder.insertChild(searchMenu, atStartOfMenu: .file)
 
@@ -202,6 +219,22 @@ extension AppDelegate {
 
     @objc func myDouyinQuickSearch(_ sender: Any?) {
         activeMainShell()?.openQuickSearch()
+    }
+
+    @objc func myDouyinNewWindow(_ sender: Any?) {
+        let activity = NSUserActivity(activityType: "dev.margbug.mydouyin.openWindow")
+        if #available(iOS 17.0, *) {
+            let request = UISceneSessionActivationRequest(role: .windowApplication, userActivity: activity)
+            UIApplication.shared.activateSceneSession(for: request) { _ in }
+        } else {
+            UIApplication.shared.requestSceneSessionActivation(nil, userActivity: activity, options: nil, errorHandler: nil)
+        }
+    }
+
+    @objc func myDouyinToggleIncognito(_ sender: Any?) {
+        let next = !PrivacySecurityManager.shared.isIncognitoEnabled
+        PrivacySecurityManager.shared.isIncognitoEnabled = next
+        ToastPresenter.show(next ? "已开启无痕浏览：不记录观看历史与搜索" : "已关闭无痕浏览", in: activeMainShell())
     }
 
     @objc func myDouyinToggleSidebar(_ sender: Any?) {

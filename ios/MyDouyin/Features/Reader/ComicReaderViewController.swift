@@ -1,4 +1,152 @@
+import CryptoKit
 import UIKit
+
+/// One visible spread slot in paged or iPad double-page spread comic reading.
+struct ComicSpreadSlot: Equatable, Sendable {
+    let pageIndices: [Int]
+    var primaryIndex: Int { pageIndices.first ?? 0 }
+}
+
+/// Pure spread pagination planner for iPad horizontal double-page comic reading.
+/// Wide landscape splash pages (height/width < 0.87) automatically occupy a full single slot
+/// so double-page art is never split across seams.
+enum ComicSpreadLayoutBuilder {
+    static let widePageHeightToWidthThreshold: CGFloat = 0.87
+
+    static func buildSlots(
+        pageCount: Int,
+        measuredAspects: [Int: CGFloat],
+        pageSizes: [(width: Int, height: Int)] = [],
+        useDoubleSpread: Bool,
+        coverOffset: Bool
+    ) -> [ComicSpreadSlot] {
+        guard pageCount > 0 else { return [] }
+        guard useDoubleSpread else {
+            return (0..<pageCount).map { ComicSpreadSlot(pageIndices: [$0]) }
+        }
+
+        func isWideSplash(_ idx: Int) -> Bool {
+            if let measured = measuredAspects[idx] {
+                return measured < widePageHeightToWidthThreshold
+            }
+            if pageSizes.indices.contains(idx) {
+                let s = pageSizes[idx]
+                if s.width > 0, s.height > 0 {
+                    return (CGFloat(s.height) / CGFloat(s.width)) < widePageHeightToWidthThreshold
+                }
+            }
+            return false
+        }
+
+        var slots: [ComicSpreadSlot] = []
+        var idx = 0
+        if coverOffset {
+            slots.append(ComicSpreadSlot(pageIndices: [0]))
+            idx = 1
+        }
+        while idx < pageCount {
+            if isWideSplash(idx) {
+                slots.append(ComicSpreadSlot(pageIndices: [idx]))
+                idx += 1
+                continue
+            }
+            if idx + 1 < pageCount, !isWideSplash(idx + 1) {
+                slots.append(ComicSpreadSlot(pageIndices: [idx, idx + 1]))
+                idx += 2
+            } else {
+                slots.append(ComicSpreadSlot(pageIndices: [idx]))
+                idx += 1
+            }
+        }
+        return slots
+    }
+}
+
+/// Persistent offline chapter image store for comics under Application Support/ComicOffline.
+actor ComicOfflineStore {
+    static let shared = ComicOfflineStore()
+
+    private let rootDirectory: URL
+
+    init(rootDirectory: URL? = nil) {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        self.rootDirectory = rootDirectory ?? base.appendingPathComponent("ComicOffline", isDirectory: true)
+    }
+
+    nonisolated static func hashKey(_ raw: String) -> String {
+        SHA256.hash(data: Data(raw.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    nonisolated func localFileURL(bookId: String, chapterId: String, pageIndex: Int) -> URL {
+        rootDirectory
+            .appendingPathComponent(Self.hashKey(bookId), isDirectory: true)
+            .appendingPathComponent(Self.hashKey(chapterId), isDirectory: true)
+            .appendingPathComponent(String(format: "%04d.img", pageIndex))
+    }
+
+    nonisolated func cachedFileURLIfPresent(bookId: String, chapterId: String, pageIndex: Int) -> URL? {
+        let url = localFileURL(bookId: bookId, chapterId: chapterId, pageIndex: pageIndex)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    func cacheChapter(bookId: String, chapterId: String, pageURLs: [URL], bearerToken: String?) async -> Int {
+        guard !pageURLs.isEmpty else { return 0 }
+        let dir = rootDirectory
+            .appendingPathComponent(Self.hashKey(bookId), isDirectory: true)
+            .appendingPathComponent(Self.hashKey(chapterId), isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let session = URLSession(configuration: CoreClient.loopbackConfiguration(.default))
+        var saved = 0
+        for (idx, url) in pageURLs.enumerated() {
+            let dst = localFileURL(bookId: bookId, chapterId: chapterId, pageIndex: idx)
+            if FileManager.default.fileExists(atPath: dst.path) {
+                saved += 1
+                continue
+            }
+            var req = URLRequest(url: url)
+            if let bearerToken, !bearerToken.isEmpty,
+               (url.host == "127.0.0.1" || url.host == "localhost") {
+                req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+            }
+            if let (data, response) = try? await session.data(for: req),
+               let http = response as? HTTPURLResponse,
+               (200..<300).contains(http.statusCode),
+               !data.isEmpty {
+                if (try? data.write(to: dst, options: .atomic)) != nil {
+                    saved += 1
+                }
+            }
+        }
+        session.finishTasksAndInvalidate()
+        return saved
+    }
+
+    func stats() -> (chapters: Int, bytes: Int) {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: rootDirectory,
+            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return (0, 0)
+        }
+        var totalBytes = 0
+        var chapterDirs = Set<String>()
+        for case let url as URL in enumerator {
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+            if values?.isDirectory == false {
+                totalBytes += values?.fileSize ?? 0
+                chapterDirs.insert(url.deletingLastPathComponent().path)
+            }
+        }
+        return (chapterDirs.count, totalBytes)
+    }
+
+    func clearAll() {
+        try? FileManager.default.removeItem(at: rootDirectory)
+    }
+}
 
 @MainActor
 final class ComicReaderViewController: UIViewController {
@@ -6,6 +154,8 @@ final class ComicReaderViewController: UIViewController {
     private enum DefaultsKey {
         static let readingMode = "MyDouyin.local.comicReadingMode"
         static let nightDimmer = "MyDouyin.local.comicNightDimmer"
+        static let coverOffset = "MyDouyin.local.comicSpreadCoverOffset"
+        static let smartCrop = "MyDouyin.local.comicSmartCrop"
     }
 
     fileprivate enum TapZone {
@@ -27,12 +177,21 @@ final class ComicReaderViewController: UIViewController {
 
     private var readingMode: ComicReadingMode
     private var nightDimmer: Float
+    private var coverOffsetEnabled: Bool
+    private var smartCropEnabled: Bool
+    private var spreadSlots: [ComicSpreadSlot] = []
+    private var preloadedNextChapter: ComicChapterData?
+    private var preloadingNextChapterId: String?
     private var currentPageIndex: Int = 0
     private var isHUDVisible: Bool = false
     private var isLoadingChapter: Bool = false
     private var loadToken: Int = 0
     private var hasAppliedInitialScroll: Bool = false
     private var lastLaidOutWidth: CGFloat = 0
+
+    private var activeUsesDoubleSpread: Bool {
+        readingMode.isSpread && view.bounds.width >= 700
+    }
 
     private var progressSaveTask: Task<Void, Never>?
     private var lastSavedKey: String = ""
@@ -68,6 +227,7 @@ final class ComicReaderViewController: UIViewController {
     private let backButton = UIButton(type: .system)
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
+    private let topToolsButton = UIButton(type: .system)
     private let topTOCButton = UIButton(type: .system)
 
     // Bottom Floating HUD
@@ -99,6 +259,12 @@ final class ComicReaderViewController: UIViewController {
         self.readingMode = savedMode
         let savedDimmer = UserDefaults.standard.object(forKey: DefaultsKey.nightDimmer) as? Float ?? 0
         self.nightDimmer = min(max(savedDimmer, 0), 0.75)
+        if UserDefaults.standard.object(forKey: DefaultsKey.coverOffset) == nil {
+            self.coverOffsetEnabled = true
+        } else {
+            self.coverOffsetEnabled = UserDefaults.standard.bool(forKey: DefaultsKey.coverOffset)
+        }
+        self.smartCropEnabled = UserDefaults.standard.bool(forKey: DefaultsKey.smartCrop)
         super.init(nibName: nil, bundle: nil)
         overrideUserInterfaceStyle = .dark
     }
@@ -126,6 +292,10 @@ final class ComicReaderViewController: UIViewController {
         setupMiniStatusPill()
         setupTopHUD()
         setupBottomHUD()
+
+        let pencil = UIPencilInteraction()
+        pencil.delegate = self
+        view.addInteraction(pencil)
 
         if let slideBack = slideBackTransition {
             let edgePan = slideBack.attachPan(to: self, edgeWidth: 26)
@@ -177,7 +347,7 @@ final class ComicReaderViewController: UIViewController {
                 didTapNextChapter()
             }
         } else {
-            turnPage(delta: readingMode == .pagedRTL ? -1 : +1)
+            turnPage(delta: readingMode.isRTL ? -1 : +1)
         }
     }
 
@@ -192,7 +362,7 @@ final class ComicReaderViewController: UIViewController {
                 didTapPrevChapter()
             }
         } else {
-            turnPage(delta: readingMode == .pagedRTL ? +1 : -1)
+            turnPage(delta: readingMode.isRTL ? +1 : -1)
         }
     }
 
@@ -219,11 +389,13 @@ final class ComicReaderViewController: UIViewController {
         let width = view.bounds.width
         if width > 0, abs(width - lastLaidOutWidth) > 0.5 {
             lastLaidOutWidth = width
+            rebuildSpreadSlots()
             webtoonZoomScrollView.zoomScale = 1.0
             webtoonZoomContent.frame = webtoonZoomScrollView.bounds
             webtoonZoomScrollView.contentSize = webtoonZoomScrollView.bounds.size
             webtoonCollectionView.collectionViewLayout.invalidateLayout()
             pagedCollectionView.collectionViewLayout.invalidateLayout()
+            pagedCollectionView.reloadData()
             if hasAppliedInitialScroll, !pages.isEmpty {
                 scrollToPage(currentPageIndex, animated: false)
             }
@@ -440,11 +612,17 @@ final class ComicReaderViewController: UIViewController {
         titlesStack.spacing = 2
         titlesStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        configureIconButton(topToolsButton, symbol: "ellipsis.circle", action: #selector(didTapNoOp))
+        topToolsButton.accessibilityLabel = "阅读工具、离线缓存与换源"
+        topToolsButton.showsMenuAsPrimaryAction = true
+        rebuildTopToolsMenu()
+
         configureIconButton(topTOCButton, symbol: "list.bullet", action: #selector(didTapTOC))
         topTOCButton.accessibilityLabel = "章节目录"
 
         row.addArrangedSubview(backButton)
         row.addArrangedSubview(titlesStack)
+        row.addArrangedSubview(topToolsButton)
         row.addArrangedSubview(topTOCButton)
 
         let topPreferredWidth = topHUD.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -24)
@@ -656,6 +834,14 @@ final class ComicReaderViewController: UIViewController {
         loadToken += 1
         let token = loadToken
         pendingChapterId = chapterId
+        if let preloaded = preloadedNextChapter, !chapterId.isEmpty, preloaded.chapterId == chapterId {
+            preloadedNextChapter = nil
+            preloadingNextChapterId = nil
+            applyChapter(preloaded, startAtLastPage: startAtLastPage)
+            return
+        }
+        preloadedNextChapter = nil
+        preloadingNextChapterId = nil
         isLoadingChapter = true
         showState(loading: true, message: "正在加载章节…")
 
@@ -699,8 +885,10 @@ final class ComicReaderViewController: UIViewController {
 
         webtoonZoomScrollView.zoomScale = 1.0
         webtoonCollectionView.isScrollEnabled = true
+        rebuildSpreadSlots()
         webtoonCollectionView.reloadData()
         pagedCollectionView.reloadData()
+        rebuildTopToolsMenu()
 
         updateHUDLabels()
         if !pages.isEmpty {
@@ -741,16 +929,40 @@ final class ComicReaderViewController: UIViewController {
         modeSegment.selectedSegmentIndex = ComicReadingMode.allCases.firstIndex(of: readingMode) ?? 0
     }
 
+    private func rebuildSpreadSlots() {
+        let sizes = pages.map { (width: $0.width, height: $0.height) }
+        spreadSlots = ComicSpreadLayoutBuilder.buildSlots(
+            pageCount: pages.count,
+            measuredAspects: measuredAspects,
+            pageSizes: sizes,
+            useDoubleSpread: activeUsesDoubleSpread,
+            coverOffset: coverOffsetEnabled
+        )
+    }
+
+    private func slotIndex(forLogicalPage pageIdx: Int) -> Int {
+        guard !spreadSlots.isEmpty else { return 0 }
+        if let idx = spreadSlots.firstIndex(where: { $0.pageIndices.contains(pageIdx) }) {
+            return idx
+        }
+        return min(max(0, pageIdx), spreadSlots.count - 1)
+    }
+
     private func displayIndex(forLogical pageIdx: Int) -> Int {
-        guard !pages.isEmpty else { return 0 }
-        let clamped = min(max(0, pageIdx), pages.count - 1)
-        return readingMode == .pagedRTL ? (pages.count - 1 - clamped) : clamped
+        guard !spreadSlots.isEmpty else { return 0 }
+        let logicalSlot = slotIndex(forLogicalPage: pageIdx)
+        return readingMode.isRTL ? (spreadSlots.count - 1 - logicalSlot) : logicalSlot
+    }
+
+    private func logicalSlot(forDisplay displayIdx: Int) -> ComicSpreadSlot? {
+        guard !spreadSlots.isEmpty else { return nil }
+        let clamped = min(max(0, displayIdx), spreadSlots.count - 1)
+        let idx = readingMode.isRTL ? (spreadSlots.count - 1 - clamped) : clamped
+        return spreadSlots[idx]
     }
 
     private func logicalIndex(forDisplay displayIdx: Int) -> Int {
-        guard !pages.isEmpty else { return 0 }
-        let clamped = min(max(0, displayIdx), pages.count - 1)
-        return readingMode == .pagedRTL ? (pages.count - 1 - clamped) : clamped
+        logicalSlot(forDisplay: displayIdx)?.primaryIndex ?? 0
     }
 
     private func scrollToPage(_ pageIdx: Int, animated: Bool) {
@@ -777,16 +989,53 @@ final class ComicReaderViewController: UIViewController {
     private func prefetchAhead(from pageIdx: Int) {
         guard !pages.isEmpty else { return }
         let start = min(pageIdx + 1, pages.count)
-        let end = min(pageIdx + 4, pages.count)
-        guard start < end else { return }
-        let urls = pages[start..<end].compactMap(resolvedURL(for:))
-        guard !urls.isEmpty else { return }
-        Task(priority: .utility) {
-            await ImagePipeline.shared.prefetch(urls: urls)
+        let end = min(pageIdx + 5, pages.count)
+        if start < end {
+            let urls = pages[start..<end].compactMap { resolvedURL(for: $0) }
+            if !urls.isEmpty {
+                Task(priority: .utility) {
+                    await ImagePipeline.shared.prefetch(urls: urls)
+                }
+            }
+        }
+        // Seamless cross-chapter preload when reaching the final 3 pages.
+        if pageIdx >= max(0, pages.count - 3),
+           let nextId = chapter?.nextId,
+           !nextId.isEmpty,
+           preloadedNextChapter?.chapterId != nextId,
+           preloadingNextChapterId != nextId {
+            preloadingNextChapterId = nextId
+            let mode = comic.source
+            let bookId = comic.id
+            Task(priority: .utility) { [weak self] in
+                guard let self else { return }
+                if let nextChapter = try? await self.store.comicChapter(mode: mode, bookId: bookId, chapterId: nextId) {
+                    await MainActor.run {
+                        guard self.chapter?.nextId == nextId else { return }
+                        self.preloadedNextChapter = nextChapter
+                        let warmURLs = nextChapter.pages.prefix(4).compactMap { self.resolvedURL(for: $0) }
+                        if !warmURLs.isEmpty {
+                            Task(priority: .utility) {
+                                await ImagePipeline.shared.prefetch(urls: warmURLs)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    private func resolvedURL(for page: ComicPageData) -> URL? {
+    private func resolvedURL(for page: ComicPageData, pageIndex: Int? = nil) -> URL? {
+        if let pageIndex, let chapterId = chapter?.chapterId, !chapterId.isEmpty {
+            let bookKey = (chapter?.bookId.isEmpty == false ? chapter?.bookId : nil) ?? comic.id
+            if let offline = ComicOfflineStore.shared.cachedFileURLIfPresent(
+                bookId: bookKey,
+                chapterId: chapterId,
+                pageIndex: pageIndex
+            ) {
+                return offline
+            }
+        }
         guard !page.url.isEmpty else { return nil }
         if let url = URL(string: page.url), url.scheme != nil {
             return url
@@ -932,7 +1181,9 @@ final class ComicReaderViewController: UIViewController {
         guard nextMode != readingMode else { return }
         readingMode = nextMode
         UserDefaults.standard.set(nextMode.rawValue, forKey: DefaultsKey.readingMode)
+        rebuildSpreadSlots()
         applyReadingModeVisibility()
+        rebuildTopToolsMenu()
         if readingMode == .webtoon {
             webtoonCollectionView.reloadData()
         } else {
@@ -940,6 +1191,165 @@ final class ComicReaderViewController: UIViewController {
         }
         view.layoutIfNeeded()
         scrollToPage(currentPageIndex, animated: false)
+    }
+
+    @objc private func didTapNoOp() {}
+
+    private func rebuildTopToolsMenu() {
+        let coverAction = UIAction(
+            title: "双页封面单页偏移",
+            image: UIImage(systemName: "book.pages"),
+            state: coverOffsetEnabled ? .on : .off
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.coverOffsetEnabled.toggle()
+            UserDefaults.standard.set(self.coverOffsetEnabled, forKey: DefaultsKey.coverOffset)
+            self.rebuildSpreadSlots()
+            self.pagedCollectionView.reloadData()
+            self.scrollToPage(self.currentPageIndex, animated: false)
+            self.rebuildTopToolsMenu()
+            ToastPresenter.show(self.coverOffsetEnabled ? "已开启封面单页对齐" : "已关闭封面单页对齐", in: self)
+        }
+
+        let cropAction = UIAction(
+            title: "智能切白边（放大去框）",
+            image: UIImage(systemName: "crop"),
+            state: smartCropEnabled ? .on : .off
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.smartCropEnabled.toggle()
+            UserDefaults.standard.set(self.smartCropEnabled, forKey: DefaultsKey.smartCrop)
+            self.pagedCollectionView.reloadData()
+            self.webtoonCollectionView.reloadData()
+            self.rebuildTopToolsMenu()
+            ToastPresenter.show(self.smartCropEnabled ? "已开启智能切白边" : "已关闭智能切白边", in: self)
+        }
+
+        let savePageAction = UIAction(
+            title: "保存当前页到相册",
+            image: UIImage(systemName: "photo.badge.arrow.down")
+        ) { [weak self] _ in
+            self?.saveCurrentPageToAlbum()
+        }
+
+        let cacheCurrentAction = UIAction(
+            title: "离线缓存本话",
+            image: UIImage(systemName: "arrow.down.circle")
+        ) { [weak self] _ in
+            self?.cacheCurrentChapterOffline(extraNextCount: 0)
+        }
+
+        let cacheBatchAction = UIAction(
+            title: "离线缓存本话及后续 5 话",
+            image: UIImage(systemName: "arrow.down.doc.fill")
+        ) { [weak self] _ in
+            self?.cacheCurrentChapterOffline(extraNextCount: 5)
+        }
+
+        let switchSourceAction = UIAction(
+            title: "一键同名换源阅读",
+            image: UIImage(systemName: "arrow.triangle.2.circlepath.circle")
+        ) { [weak self] _ in
+            self?.presentSwitchSourceSheet()
+        }
+
+        topToolsButton.menu = UIMenu(title: "漫画阅读工具", children: [
+            UIMenu(title: "排版与显示", options: .displayInline, children: [coverAction, cropAction]),
+            UIMenu(title: "离线与保存", options: .displayInline, children: [cacheCurrentAction, cacheBatchAction, savePageAction]),
+            switchSourceAction,
+        ])
+    }
+
+    private func saveCurrentPageToAlbum() {
+        guard pages.indices.contains(currentPageIndex),
+              let url = resolvedURL(for: pages[currentPageIndex], pageIndex: currentPageIndex) else {
+            ToastPresenter.show("当前页面尚未加载", in: self)
+            return
+        }
+        MediaAlbumSaver.saveImage(from: url, from: self)
+    }
+
+    private func cacheCurrentChapterOffline(extraNextCount: Int) {
+        guard let chapter, !chapter.chapterId.isEmpty else { return }
+        let bookKey = chapter.bookId.isEmpty ? comic.id : chapter.bookId
+        let token = store.coreState.endpoint?.token
+        let currentURLs = pages.enumerated().compactMap { resolvedURL(for: $0.element, pageIndex: $0.offset) }
+        ToastPresenter.show(extraNextCount > 0 ? "开始后台离线缓存本话及后续 \(extraNextCount) 话…" : "正在离线缓存本话…", in: self)
+        let mode = comic.source
+        let bookId = comic.id
+        let routes = detail?.routes ?? []
+        Task { [weak self] in
+            var cachedChapters = 0
+            var cachedPages = 0
+            let n = await ComicOfflineStore.shared.cacheChapter(
+                bookId: bookKey,
+                chapterId: chapter.chapterId,
+                pageURLs: currentURLs,
+                bearerToken: token
+            )
+            if n > 0 { cachedChapters += 1; cachedPages += n }
+
+            if extraNextCount > 0 {
+                let allEps = routes.flatMap(\.episodes)
+                if let curIdx = allEps.firstIndex(where: { $0.id == chapter.chapterId }) {
+                    let nextEps = Array(allEps.dropFirst(curIdx + 1).prefix(extraNextCount))
+                    for ep in nextEps {
+                        if let ch = try? await self?.store.comicChapter(mode: mode, bookId: bookId, chapterId: ep.id) {
+                            let urls = ch.pages.compactMap { p -> URL? in
+                                if let u = URL(string: p.url), u.scheme != nil { return u }
+                                return self?.store.coreClient?.tokenizedURL(p.url)
+                            }
+                            let c = await ComicOfflineStore.shared.cacheChapter(
+                                bookId: bookKey,
+                                chapterId: ch.chapterId,
+                                pageURLs: urls,
+                                bearerToken: token
+                            )
+                            if c > 0 { cachedChapters += 1; cachedPages += c }
+                        }
+                    }
+                }
+            }
+            await MainActor.run {
+                ToastPresenter.show("离线缓存完成：共 \(cachedChapters) 话（\(cachedPages) 页）", in: self)
+            }
+        }
+    }
+
+    private func presentSwitchSourceSheet() {
+        let titleQuery = (chapter?.bookTitle.isEmpty == false ? chapter?.bookTitle : nil) ?? comic.title
+        guard !titleQuery.isEmpty else { return }
+        ToastPresenter.show("正在搜索「\(titleQuery)」的其他漫源…", in: self)
+        let mode = comic.source
+        let store = self.store
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let sections = try await store.media().search(query: titleQuery, mode: mode, cursor: "")
+                let candidates = sections.flatMap(\.items).filter { $0.id != self.comic.id }
+                let sheet = UIAlertController(
+                    title: "同名换源 · \(titleQuery)",
+                    message: candidates.isEmpty ? "其他启用漫源暂未搜到同名漫画，可在漫源管理中开启更多漫源。" : "选择一个结果立即换源继续阅读",
+                    preferredStyle: .actionSheet
+                )
+                for item in candidates.prefix(8) {
+                    let sub = item.subtitle.isEmpty ? item.author : item.subtitle
+                    let label = sub.isEmpty ? item.title : "\(item.title) · \(sub)"
+                    sheet.addAction(UIAlertAction(title: label, style: .default) { [weak self] _ in
+                        guard let self else { return }
+                        let replacement = ComicReaderViewController(comic: item, initialChapterId: nil, detail: nil, store: self.store)
+                        replacement.modalPresentationStyle = .fullScreen
+                        self.present(replacement, animated: true)
+                    })
+                }
+                sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+                sheet.popoverPresentationController?.sourceView = self.topToolsButton
+                sheet.popoverPresentationController?.sourceRect = self.topToolsButton.bounds
+                self.present(sheet, animated: true)
+            } catch {
+                ToastPresenter.show("搜索换源失败：\(error.localizedDescription)", in: self)
+            }
+        }
     }
 
     @objc private func handlePageSliderChanged() {
@@ -1049,13 +1459,13 @@ final class ComicReaderViewController: UIViewController {
         case .center:
             setHUDVisible(true, animated: true)
         case .left:
-            if readingMode == .pagedRTL {
+            if readingMode.isRTL {
                 turnPage(delta: +1)
             } else {
                 turnPage(delta: -1)
             }
         case .right:
-            if readingMode == .pagedRTL {
+            if readingMode.isRTL {
                 turnPage(delta: -1)
             } else {
                 turnPage(delta: +1)
@@ -1065,6 +1475,15 @@ final class ComicReaderViewController: UIViewController {
 
     private func turnPage(delta: Int) {
         guard !pages.isEmpty else { return }
+        if activeUsesDoubleSpread, !spreadSlots.isEmpty {
+            let curSlot = slotIndex(forLogicalPage: currentPageIndex)
+            let nextSlot = curSlot + delta
+            if spreadSlots.indices.contains(nextSlot) {
+                scrollToPage(spreadSlots[nextSlot].primaryIndex, animated: true)
+                scheduleProgressSave()
+                return
+            }
+        }
         let target = currentPageIndex + delta
         if target >= 0 && target < pages.count {
             scrollToPage(target, animated: true)
@@ -1092,6 +1511,13 @@ final class ComicReaderViewController: UIViewController {
         measuredAspects[index] = aspect
         if readingMode == .webtoon {
             webtoonCollectionView.collectionViewLayout.invalidateLayout()
+        } else if activeUsesDoubleSpread {
+            let prev = spreadSlots
+            rebuildSpreadSlots()
+            if spreadSlots != prev {
+                pagedCollectionView.reloadData()
+                scrollToPage(currentPageIndex, animated: false)
+            }
         }
     }
 
@@ -1123,7 +1549,10 @@ extension ComicReaderViewController: UICollectionViewDataSource, UICollectionVie
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        pages.count
+        if collectionView === pagedCollectionView {
+            return spreadSlots.count
+        }
+        return pages.count
     }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
@@ -1133,7 +1562,7 @@ extension ComicReaderViewController: UICollectionViewDataSource, UICollectionVie
                 for: indexPath
             ) as? ComicWebtoonCell else { return UICollectionViewCell() }
             let idx = indexPath.item
-            let url = pages.indices.contains(idx) ? resolvedURL(for: pages[idx]) : nil
+            let url = pages.indices.contains(idx) ? resolvedURL(for: pages[idx], pageIndex: idx) : nil
             cell.configure(pageNumber: idx + 1, url: url) { [weak self] size in
                 self?.recordMeasuredImageSize(size, forPageIndex: idx)
             }
@@ -1143,11 +1572,30 @@ extension ComicReaderViewController: UICollectionViewDataSource, UICollectionVie
                 withReuseIdentifier: ComicPagedCell.reuseId,
                 for: indexPath
             ) as? ComicPagedCell else { return UICollectionViewCell() }
-            let logical = logicalIndex(forDisplay: indexPath.item)
-            let url = pages.indices.contains(logical) ? resolvedURL(for: pages[logical]) : nil
-            cell.configure(pageNumber: logical + 1, url: url) { [weak self] zone in
-                self?.handlePagedTap(zone: zone)
-            }
+            let slot = logicalSlot(forDisplay: indexPath.item)
+            let indices = slot?.pageIndices ?? [logicalIndex(forDisplay: indexPath.item)]
+            let orderedIndices = (readingMode.isRTL && indices.count == 2) ? Array(indices.reversed()) : indices
+            let primaryIdx = orderedIndices.first ?? 0
+            let secondaryIdx = orderedIndices.count > 1 ? orderedIndices[1] : nil
+            let primaryURL = pages.indices.contains(primaryIdx) ? resolvedURL(for: pages[primaryIdx], pageIndex: primaryIdx) : nil
+            let secondaryURL = secondaryIdx.flatMap { pages.indices.contains($0) ? resolvedURL(for: pages[$0], pageIndex: $0) : nil }
+            cell.configureSpread(
+                primaryPageNumber: primaryIdx + 1,
+                primaryURL: primaryURL,
+                secondaryURL: secondaryURL,
+                smartCrop: smartCropEnabled,
+                onMeasurePrimary: { [weak self] size in
+                    self?.recordMeasuredImageSize(size, forPageIndex: primaryIdx)
+                },
+                onMeasureSecondary: { [weak self] size in
+                    if let sIdx = secondaryIdx {
+                        self?.recordMeasuredImageSize(size, forPageIndex: sIdx)
+                    }
+                },
+                onZoneTap: { [weak self] zone in
+                    self?.handlePagedTap(zone: zone)
+                }
+            )
             return cell
         }
     }
@@ -1200,10 +1648,15 @@ extension ComicReaderViewController: UICollectionViewDataSource, UICollectionVie
     }
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        let urls: [URL] = indexPaths.compactMap { ip in
-            let logical = (collectionView === pagedCollectionView) ? logicalIndex(forDisplay: ip.item) : ip.item
-            guard pages.indices.contains(logical) else { return nil }
-            return resolvedURL(for: pages[logical])
+        let urls: [URL] = indexPaths.flatMap { ip -> [URL] in
+            if collectionView === pagedCollectionView, let slot = logicalSlot(forDisplay: ip.item) {
+                return slot.pageIndices.compactMap { idx in
+                    pages.indices.contains(idx) ? resolvedURL(for: pages[idx], pageIndex: idx) : nil
+                }
+            }
+            let idx = ip.item
+            guard pages.indices.contains(idx), let url = resolvedURL(for: pages[idx], pageIndex: idx) else { return [] }
+            return [url]
         }
         guard !urls.isEmpty else { return }
         Task(priority: .utility) {
@@ -1392,13 +1845,21 @@ private final class ComicPagedCell: UICollectionViewCell, UIScrollViewDelegate {
     static let reuseId = "ComicPagedCell"
 
     private let scrollView = UIScrollView()
+    private let spreadHost = UIView()
     private let imageView = UIImageView()
+    private let secondaryImageView = UIImageView()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let placeholderLabel = UILabel()
     private let retryButton = UIButton(type: .system)
 
     private var currentURL: URL?
+    private var secondaryURL: URL?
     private var loadTask: Task<Void, Never>?
+    private var secondaryLoadTask: Task<Void, Never>?
+    private var hasSecondaryPage = false
+    private var isSmartCropEnabled = false
+    private var onMeasurePrimary: ((CGSize) -> Void)?
+    private var onMeasureSecondary: ((CGSize) -> Void)?
     private var onZoneTap: ((ComicReaderViewController.TapZone) -> Void)?
 
     override init(frame: CGRect) {
@@ -1471,30 +1932,113 @@ private final class ComicPagedCell: UICollectionViewCell, UIScrollViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         if scrollView.zoomScale <= 1.001 {
-            imageView.frame = scrollView.bounds
+            spreadHost.frame = scrollView.bounds
             scrollView.contentSize = scrollView.bounds.size
+            layoutSpreadImages()
         }
+    }
+
+    private func layoutSpreadImages() {
+        let bounds = spreadHost.bounds
+        let cropScale: CGFloat = isSmartCropEnabled ? 1.06 : 1.0
+        if hasSecondaryPage {
+            let halfW = bounds.width * 0.5
+            imageView.frame = CGRect(x: 0, y: 0, width: halfW, height: bounds.height)
+            secondaryImageView.frame = CGRect(x: halfW, y: 0, width: halfW, height: bounds.height)
+            secondaryImageView.isHidden = false
+        } else {
+            imageView.frame = bounds
+            secondaryImageView.isHidden = true
+        }
+        imageView.transform = cropScale > 1.0 ? CGAffineTransform(scaleX: cropScale, y: cropScale) : .identity
+        secondaryImageView.transform = cropScale > 1.0 ? CGAffineTransform(scaleX: cropScale, y: cropScale) : .identity
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         loadTask?.cancel()
         loadTask = nil
+        secondaryLoadTask?.cancel()
+        secondaryLoadTask = nil
         currentURL = nil
+        secondaryURL = nil
+        hasSecondaryPage = false
         scrollView.zoomScale = 1.0
         imageView.image = nil
+        secondaryImageView.image = nil
+        secondaryImageView.isHidden = true
         spinner.stopAnimating()
         placeholderLabel.isHidden = true
         retryButton.isHidden = true
     }
 
     func configure(pageNumber: Int, url: URL?, onZoneTap: @escaping (ComicReaderViewController.TapZone) -> Void) {
+        configureSpread(
+            primaryPageNumber: pageNumber,
+            primaryURL: url,
+            secondaryURL: nil,
+            smartCrop: false,
+            onMeasurePrimary: nil,
+            onMeasureSecondary: nil,
+            onZoneTap: onZoneTap
+        )
+    }
+
+    func configureSpread(
+        primaryPageNumber: Int,
+        primaryURL: URL?,
+        secondaryURL: URL?,
+        smartCrop: Bool,
+        onMeasurePrimary: ((CGSize) -> Void)?,
+        onMeasureSecondary: ((CGSize) -> Void)?,
+        onZoneTap: @escaping (ComicReaderViewController.TapZone) -> Void
+    ) {
         self.onZoneTap = onZoneTap
-        self.currentURL = url
+        self.currentURL = primaryURL
+        self.secondaryURL = secondaryURL
+        self.hasSecondaryPage = (secondaryURL != nil)
+        self.isSmartCropEnabled = smartCrop
+        self.onMeasurePrimary = onMeasurePrimary
+        self.onMeasureSecondary = onMeasureSecondary
+        if spreadHost.superview == nil {
+            spreadHost.backgroundColor = .black
+            spreadHost.clipsToBounds = true
+            scrollView.addSubview(spreadHost)
+            imageView.removeFromSuperview()
+            spreadHost.addSubview(imageView)
+            secondaryImageView.contentMode = .scaleAspectFit
+            secondaryImageView.backgroundColor = .black
+            spreadHost.addSubview(secondaryImageView)
+        }
         scrollView.zoomScale = 1.0
-        imageView.frame = scrollView.bounds
-        placeholderLabel.text = "第 \(pageNumber) 页"
-        loadImage(url: url)
+        spreadHost.frame = scrollView.bounds
+        layoutSpreadImages()
+        placeholderLabel.text = "第 \(primaryPageNumber) 页"
+        loadImage(url: primaryURL)
+        loadSecondaryImage(url: secondaryURL)
+    }
+
+    private func loadSecondaryImage(url: URL?) {
+        secondaryLoadTask?.cancel()
+        guard let url else {
+            secondaryImageView.image = nil
+            secondaryImageView.isHidden = true
+            return
+        }
+        secondaryImageView.isHidden = false
+        if let cached = ImagePipeline.shared.cachedImage(for: url) {
+            secondaryImageView.image = cached
+            onMeasureSecondary?(cached.size)
+            return
+        }
+        secondaryImageView.image = nil
+        secondaryLoadTask = Task { [weak self] in
+            if let image = try? await ImagePipeline.shared.image(for: url) {
+                guard !Task.isCancelled, let self, self.secondaryURL == url else { return }
+                self.secondaryImageView.image = image
+                self.onMeasureSecondary?(image.size)
+            }
+        }
     }
 
     private func loadImage(url: URL?) {
@@ -1508,6 +2052,7 @@ private final class ComicPagedCell: UICollectionViewCell, UIScrollViewDelegate {
         }
         if let cached = ImagePipeline.shared.cachedImage(for: url) {
             imageView.image = cached
+            onMeasurePrimary?(cached.size)
             spinner.stopAnimating()
             placeholderLabel.isHidden = true
             return
@@ -1520,6 +2065,7 @@ private final class ComicPagedCell: UICollectionViewCell, UIScrollViewDelegate {
                 let image = try await ImagePipeline.shared.image(for: url)
                 guard !Task.isCancelled, let self, self.currentURL == url else { return }
                 self.imageView.image = image
+                self.onMeasurePrimary?(image.size)
                 self.spinner.stopAnimating()
                 self.placeholderLabel.isHidden = true
             } catch {
@@ -1532,7 +2078,7 @@ private final class ComicPagedCell: UICollectionViewCell, UIScrollViewDelegate {
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? {
-        imageView
+        spreadHost.superview != nil ? spreadHost : imageView
     }
 
     @objc private func didTapRetry() {
@@ -1772,5 +2318,11 @@ private final class ComicTOCSheetController: UIViewController, UITableViewDataSo
         dismiss(animated: true) { [onSelect] in
             onSelect(ep)
         }
+    }
+}
+
+extension ComicReaderViewController: UIPencilInteractionDelegate {
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        handleNextComicKey()
     }
 }

@@ -302,6 +302,8 @@ final class ShortFeedViewController: UIViewController {
             UIKeyCommand(title: "评论区", action: #selector(handleKeyToggleComments), input: "c", modifierFlags: []),
             UIKeyCommand(title: "清屏模式", action: #selector(handleKeyToggleCleanScreen), input: "h", modifierFlags: []),
             UIKeyCommand(title: "开关弹幕", action: #selector(handleKeyToggleDanmaku), input: "d", modifierFlags: []),
+            UIKeyCommand(title: "自动连播下一条", action: #selector(handleKeyToggleAutoAdvance), input: "a", modifierFlags: []),
+            UIKeyCommand(title: "保存原画到相册", action: #selector(handleKeySaveCurrentMedia), input: "s", modifierFlags: []),
             UIKeyCommand(title: "降低倍速", action: #selector(handleKeySpeedDown), input: "[", modifierFlags: []),
             UIKeyCommand(title: "提高倍速", action: #selector(handleKeySpeedUp), input: "]", modifierFlags: []),
             UIKeyCommand(title: "关闭 / 返回", action: #selector(handleKeyEscape), input: UIKeyCommand.inputEscape, modifierFlags: []),
@@ -1650,6 +1652,42 @@ final class ShortFeedViewController: UIViewController {
         })
     }
 
+    private static let autoAdvanceDefaultsKey = "MyDouyin.local.shortFeedAutoAdvance"
+
+    private var isAutoAdvanceEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.autoAdvanceDefaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.autoAdvanceDefaultsKey) }
+    }
+
+    private func toggleAutoAdvance() {
+        isAutoAdvanceEnabled.toggle()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        ToastPresenter.show(isAutoAdvanceEnabled ? "已开启自动连播下一条（解放双手）" : "已关闭自动连播", in: self)
+    }
+
+    private func saveCurrentMediaToAlbum() {
+        guard pages.indices.contains(currentIndex) else { return }
+        let page = pages[currentIndex]
+        if let streamURL = pool.activeEngine?.state.session?.streamURL, !page.card.isLive, !page.card.isPhotoPost {
+            let headers = pool.activeEngine?.state.session?.headers ?? [:]
+            MediaAlbumSaver.saveVideo(from: streamURL, headers: headers, from: self)
+            return
+        }
+        if let coverURL = page.card.coverURL {
+            MediaAlbumSaver.saveImage(from: coverURL, from: self)
+            return
+        }
+        ToastPresenter.show("当前内容暂不支持直接保存", in: self)
+    }
+
+    @objc private func handleKeyToggleAutoAdvance() {
+        toggleAutoAdvance()
+    }
+
+    @objc private func handleKeySaveCurrentMedia() {
+        saveCurrentMediaToAlbum()
+    }
+
     // MARK: - 听抖音
 
     private static func listenTitle(for card: MediaCard) -> String? {
@@ -1746,8 +1784,8 @@ final class ShortFeedViewController: UIViewController {
             scrollToPage(currentIndex + 1, animated: UIApplication.shared.applicationState == .active)
             return
         }
-        if isListening, activeCell?.holdsPicture != true,
-           pages.indices.contains(currentIndex), case .shortVideo = pages[currentIndex], currentIndex + 1 < pages.count {
+        if isListening || isAutoAdvanceEnabled, activeCell?.holdsPicture != true,
+           pages.indices.contains(currentIndex), currentIndex + 1 < pages.count {
             scrollToPage(currentIndex + 1, animated: UIApplication.shared.applicationState == .active)
             return
         }
@@ -2270,6 +2308,20 @@ final class ShortFeedViewController: UIViewController {
                 self.router.openDetail(for: card, from: self)
             })
         }
+
+        sheet.addAction(UIAlertAction(title: isAutoAdvanceEnabled ? "关闭自动连播下一条" : "开启自动连播下一条（解放双手）", style: .default) { [weak self] _ in
+            self?.toggleAutoAdvance()
+        })
+
+        if !card.isLive && !card.isPhotoPost {
+            sheet.addAction(UIAlertAction(title: isListening ? "关闭后台听视频" : "后台听视频（锁屏续播）", style: .default) { [weak self] _ in
+                self?.toggleListening(title: "后台听视频")
+            })
+        }
+
+        sheet.addAction(UIAlertAction(title: "保存高清原画到相册", style: .default) { [weak self] _ in
+            self?.saveCurrentMediaToAlbum()
+        })
 
         sheet.addAction(UIAlertAction(title: isCleanScreen ? "退出清屏" : "清屏模式", style: .default) { [weak self] _ in
             self?.toggleCleanScreen()

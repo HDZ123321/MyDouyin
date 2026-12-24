@@ -1,3 +1,4 @@
+import LocalAuthentication
 import UIKit
 
 extension Notification.Name {
@@ -9,6 +10,8 @@ extension Notification.Name {
     static let myDouyinCoreStateDidChange = Notification.Name("MyDouyin.CoreStateDidChange")
     static let myDouyinCoreDidRecover = Notification.Name("MyDouyin.CoreDidRecover")
     static let myDouyinWillEnterForeground = Notification.Name("MyDouyin.WillEnterForeground")
+    static let myDouyinPrivacyDidChange = Notification.Name("MyDouyin.PrivacyDidChange")
+    static let myDouyinAutoSyncDidChange = Notification.Name("MyDouyin.AutoSyncDidChange")
     /// The core pulled 红果's cloud history, 追剧 and reservations: its 追剧 lists are stale.
     static let myDouyinHongguoDidSync = Notification.Name("MyDouyin.HongguoDidSync")
     /// MyLive's followed rooms changed outside its page (a backup import): its feeds are stale.
@@ -1504,6 +1507,7 @@ final class AppStore {
     // MARK: - Library & History
 
     func recordHistory(_ card: MediaCard) {
+        guard !PrivacySecurityManager.shared.isIncognitoEnabled else { return }
         watchHistory.removeAll { $0.id == card.id && $0.source == card.source }
         watchHistory.insert(card, at: 0)
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
@@ -1613,6 +1617,7 @@ final class AppStore {
     }
 
     func addRecentSearch(_ word: String) {
+        guard !PrivacySecurityManager.shared.isIncognitoEnabled else { return }
         let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         recentSearches.removeAll { $0 == trimmed }
@@ -2048,5 +2053,394 @@ struct MockAsyncMediaRepository: AsyncMediaRepository {
 
     func saveSettings(_ settings: AppSettings) async throws -> AppSettings {
         settings
+    }
+}
+
+// MARK: - Privacy Lock, Background Blur Shield & Incognito Mode
+
+@MainActor
+final class PrivacySecurityManager {
+    static let shared = PrivacySecurityManager()
+
+    private enum Keys {
+        static let appLockEnabled = "MyDouyin.privacy.appLockEnabled"
+        static let backgroundBlurEnabled = "MyDouyin.privacy.backgroundBlurEnabled"
+        static let incognitoEnabled = "MyDouyin.privacy.incognitoEnabled"
+        static let lockedModes = "MyDouyin.privacy.lockedModes"
+        static let lockLibraryEnabled = "MyDouyin.privacy.lockLibraryEnabled"
+        static let clipboardDetectEnabled = "MyDouyin.privacy.clipboardDetectEnabled"
+    }
+
+    private let defaults: UserDefaults
+    private var unlockedSession = false
+    private var unlockedProtectedScopes: Set<String> = []
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if defaults.object(forKey: Keys.clipboardDetectEnabled) == nil {
+            defaults.set(true, forKey: Keys.clipboardDetectEnabled)
+        }
+    }
+
+    var isAppLockEnabled: Bool {
+        get { defaults.bool(forKey: Keys.appLockEnabled) }
+        set {
+            defaults.set(newValue, forKey: Keys.appLockEnabled)
+            if !newValue { unlockedSession = true }
+            notifyChanged()
+        }
+    }
+
+    var isBackgroundBlurEnabled: Bool {
+        get { defaults.bool(forKey: Keys.backgroundBlurEnabled) }
+        set {
+            defaults.set(newValue, forKey: Keys.backgroundBlurEnabled)
+            notifyChanged()
+        }
+    }
+
+    var isIncognitoEnabled: Bool {
+        get { defaults.bool(forKey: Keys.incognitoEnabled) }
+        set {
+            defaults.set(newValue, forKey: Keys.incognitoEnabled)
+            notifyChanged()
+        }
+    }
+
+    var isLibraryLockEnabled: Bool {
+        get { defaults.bool(forKey: Keys.lockLibraryEnabled) }
+        set {
+            defaults.set(newValue, forKey: Keys.lockLibraryEnabled)
+            if !newValue { unlockedProtectedScopes.remove("library") }
+            notifyChanged()
+        }
+    }
+
+    var isClipboardDetectEnabled: Bool {
+        get { defaults.bool(forKey: Keys.clipboardDetectEnabled) }
+        set {
+            defaults.set(newValue, forKey: Keys.clipboardDetectEnabled)
+            notifyChanged()
+        }
+    }
+
+    var lockedModeIDs: Set<String> {
+        get { Set(defaults.stringArray(forKey: Keys.lockedModes) ?? []) }
+        set {
+            defaults.set(Array(newValue).sorted(), forKey: Keys.lockedModes)
+            notifyChanged()
+        }
+    }
+
+    func toggleLock(for mode: ModeID) {
+        var set = lockedModeIDs
+        if set.contains(mode.rawValue) {
+            set.remove(mode.rawValue)
+            unlockedProtectedScopes.remove("mode:\(mode.rawValue)")
+        } else {
+            set.insert(mode.rawValue)
+        }
+        lockedModeIDs = set
+    }
+
+    func isModeLocked(_ mode: ModeID) -> Bool {
+        guard lockedModeIDs.contains(mode.rawValue) else { return false }
+        return !unlockedProtectedScopes.contains("mode:\(mode.rawValue)")
+    }
+
+    var needsAppUnlock: Bool {
+        isAppLockEnabled && !unlockedSession
+    }
+
+    var needsLibraryUnlock: Bool {
+        isLibraryLockEnabled && !unlockedProtectedScopes.contains("library")
+    }
+
+    func lockOnBackground() {
+        if isAppLockEnabled {
+            unlockedSession = false
+        }
+        unlockedProtectedScopes.removeAll()
+    }
+
+    var biometricDisplayName: String {
+        let context = LAContext()
+        var error: NSError?
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+        switch context.biometryType {
+        case .faceID: return "面容 ID"
+        case .touchID: return "触控 ID"
+        default: return "设备密码"
+        }
+    }
+
+    func authenticate(reason: String, scopeKey: String? = nil) async -> Bool {
+        let context = LAContext()
+        context.localizedFallbackTitle = "使用设备密码"
+        var authError: NSError?
+        let policy: LAPolicy = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError)
+            ? .deviceOwnerAuthentication
+            : .deviceOwnerAuthenticationWithBiometrics
+        guard context.canEvaluatePolicy(policy, error: &authError) else {
+            markUnlocked(scopeKey: scopeKey)
+            return true
+        }
+        let ok: Bool = await withCheckedContinuation { continuation in
+            context.evaluatePolicy(policy, localizedReason: reason) { success, _ in
+                continuation.resume(returning: success)
+            }
+        }
+        if ok {
+            markUnlocked(scopeKey: scopeKey)
+        }
+        return ok
+    }
+
+    func markUnlocked(scopeKey: String? = nil) {
+        if let scopeKey {
+            unlockedProtectedScopes.insert(scopeKey)
+        } else {
+            unlockedSession = true
+        }
+        notifyChanged()
+    }
+
+    var summaryText: String {
+        var parts: [String] = []
+        if isAppLockEnabled { parts.append("\(biometricDisplayName)应用锁") }
+        if !lockedModeIDs.isEmpty { parts.append("\(lockedModeIDs.count)个锁定模块") }
+        if isLibraryLockEnabled { parts.append("片库加锁") }
+        if isBackgroundBlurEnabled { parts.append("防窥模糊") }
+        if isIncognitoEnabled { parts.append("无痕浏览中") }
+        return parts.isEmpty ? "未开启" : parts.joined(separator: " · ")
+    }
+
+    private func notifyChanged() {
+        NotificationCenter.default.post(name: .myDouyinPrivacyDidChange, object: self)
+    }
+}
+
+// MARK: - Clipboard Smart Link & Share Code Detector
+
+struct ClipboardDetectedLink: Equatable, Sendable {
+    let rawText: String
+    let urlString: String
+    let targetMode: ModeID?
+    let searchQuery: String
+    let displayTitle: String
+    let badgeLabel: String
+}
+
+@MainActor
+final class ClipboardLinkDetector {
+    static let shared = ClipboardLinkDetector()
+
+    private var lastPromptedSignature: String = ""
+
+    /// Parses a raw clipboard string (URL or Douyin/Bilibili/Xiaohongshu share text) without reading UIPasteboard.
+    static func parse(_ raw: String) -> ClipboardDetectedLink? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 2048 else { return nil }
+
+        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        let foundURL = detector?.firstMatch(in: trimmed, options: [], range: nsRange)?.url
+
+        guard let url = foundURL, let host = url.host?.lowercased(), !host.isEmpty else {
+            // Match bare BV / av codes (e.g. BV1xx411c7mD)
+            if let bvRange = trimmed.range(of: #"\bBV[0-9A-Za-z]{10}\b"#, options: .regularExpression) {
+                let bvid = String(trimmed[bvRange])
+                return ClipboardDetectedLink(
+                    rawText: trimmed,
+                    urlString: "https://www.bilibili.com/video/\(bvid)",
+                    targetMode: .bili,
+                    searchQuery: bvid,
+                    displayTitle: "哔哩哔哩 \(bvid)",
+                    badgeLabel: "B 站"
+                )
+            }
+            return nil
+        }
+
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "http" || scheme == "https" || scheme == "mydouyin" else { return nil }
+
+        let absolute = url.absoluteString
+        if scheme == "mydouyin" {
+            return ClipboardDetectedLink(
+                rawText: trimmed,
+                urlString: absolute,
+                targetMode: nil,
+                searchQuery: absolute,
+                displayTitle: "MyDouyin 快捷链接",
+                badgeLabel: "直达"
+            )
+        }
+
+        let match: (ModeID?, String, String) = {
+            if host.contains("douyin.com") || host.contains("iesdouyin.com") {
+                return (.douyin, "抖音", extractHint(from: trimmed, fallback: absolute))
+            }
+            if host.contains("tiktok.com") {
+                return (.tiktok, "TikTok", extractHint(from: trimmed, fallback: absolute))
+            }
+            if host.contains("bilibili.com") || host.contains("b23.tv") {
+                return (.bili, "B 站", extractHint(from: trimmed, fallback: absolute))
+            }
+            if host.contains("youtube.com") || host.contains("youtu.be") {
+                return (.youtube, "YouTube", extractHint(from: trimmed, fallback: absolute))
+            }
+            if host.contains("xiaohongshu.com") || host.contains("xhslink.com") {
+                return (ModeID(rawValue: "xiaohongshu"), "小红书", extractHint(from: trimmed, fallback: absolute))
+            }
+            if host.contains("zhihu.com") {
+                return (ModeID(rawValue: "zhihu"), "知乎", extractHint(from: trimmed, fallback: absolute))
+            }
+            if host.contains("x.com") || host.contains("twitter.com") {
+                return (ModeID(rawValue: "twitter"), "X", extractHint(from: trimmed, fallback: absolute))
+            }
+            if host.contains("wnacg") || host.contains("twmanga.com") || host.contains("baozimh.com") {
+                return (ModeID(rawValue: "comic"), "漫画", extractHint(from: trimmed, fallback: absolute))
+            }
+            if host.contains("ximalaya.com") {
+                return (.ximalaya, "喜马拉雅", extractHint(from: trimmed, fallback: absolute))
+            }
+            if host.contains("fanqienovel.com") {
+                return (.fanqie, "番茄", extractHint(from: trimmed, fallback: absolute))
+            }
+            return (nil, host, absolute)
+        }()
+
+        guard match.0 != nil else { return nil }
+        return ClipboardDetectedLink(
+            rawText: trimmed,
+            urlString: absolute,
+            targetMode: match.0,
+            searchQuery: absolute,
+            displayTitle: match.2,
+            badgeLabel: match.1
+        )
+    }
+
+    private static func extractHint(from raw: String, fallback: String) -> String {
+        let cleaned = raw
+            .replacingOccurrences(of: #"https?://\S+"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.count >= 4 {
+            return String(cleaned.prefix(44))
+        }
+        return String(fallback.prefix(48))
+    }
+
+    func detectPendingLink() -> ClipboardDetectedLink? {
+        guard PrivacySecurityManager.shared.isClipboardDetectEnabled else { return nil }
+        guard UIPasteboard.general.hasStrings || UIPasteboard.general.hasURLs else { return nil }
+        let candidate = UIPasteboard.general.string ?? UIPasteboard.general.url?.absoluteString ?? ""
+        guard let parsed = Self.parse(candidate) else { return nil }
+        guard parsed.urlString != lastPromptedSignature else { return nil }
+        lastPromptedSignature = parsed.urlString
+        return parsed
+    }
+
+    func resetDeduplication() {
+        lastPromptedSignature = ""
+    }
+}
+
+// MARK: - Auto Incremental Cloud / Companion Sync Coordinator
+
+@MainActor
+final class AutoSyncCoordinator {
+    static let shared = AutoSyncCoordinator()
+
+    private enum Keys {
+        static let enabled = "MyDouyin.autoSync.enabled"
+        static let lastSyncTimestamp = "MyDouyin.autoSync.lastTimestamp"
+        static let lastStatusText = "MyDouyin.autoSync.lastStatus"
+    }
+
+    private let defaults: UserDefaults
+    private var isSyncing = false
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var isEnabled: Bool {
+        get { defaults.bool(forKey: Keys.enabled) }
+        set {
+            defaults.set(newValue, forKey: Keys.enabled)
+            NotificationCenter.default.post(name: .myDouyinAutoSyncDidChange, object: self)
+        }
+    }
+
+    var lastSyncDate: Date? {
+        let ts = defaults.double(forKey: Keys.lastSyncTimestamp)
+        return ts > 0 ? Date(timeIntervalSince1970: ts) : nil
+    }
+
+    var statusSummary: String {
+        if isSyncing { return "同步中…" }
+        if !isEnabled { return "手动" }
+        if let saved = defaults.string(forKey: Keys.lastStatusText), !saved.isEmpty {
+            return saved
+        }
+        guard let last = lastSyncDate else { return "已开启 · 等待同步" }
+        let fmt = RelativeDateTimeFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.unitsStyle = .short
+        return "自动 · \(fmt.localizedString(for: last, relativeTo: Date()))"
+    }
+
+    func triggerIfDue(store: AppStore, force: Bool = false) {
+        guard force || isEnabled else { return }
+        guard !isSyncing else { return }
+        if !force, let last = lastSyncDate, Date().timeIntervalSince(last) < 180 {
+            return
+        }
+        isSyncing = true
+        NotificationCenter.default.post(name: .myDouyinAutoSyncDidChange, object: self)
+        Task { [weak self] in
+            guard let self else { return }
+            var outcomes: [String] = []
+            if let client = store.coreClient {
+                if (try? await client.health())?.ok == true {
+                    if let activePeer = store.companions.first(where: { $0.active && $0.online }) {
+                        outcomes.append("伴侣 \(activePeer.name) 已在线")
+                    }
+                    var exportedBytes = 0
+                    for file in BackupFile.allCases {
+                        if let data = try? await store.exportBackup(file), !data.isEmpty {
+                            self.saveLocalAutoSnapshot(data, name: "\(file.fileStem).json")
+                            exportedBytes += data.count
+                        }
+                    }
+                    if exportedBytes > 0 {
+                        outcomes.append("快照 \(ByteCountFormatter.string(fromByteCount: Int64(exportedBytes), countStyle: .file))")
+                    }
+                }
+            }
+            self.defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastSyncTimestamp)
+            let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
+            let summary = outcomes.isEmpty ? "自动 · \(stamp) 已检查" : "\(stamp) · \(outcomes.joined(separator: " / "))"
+            self.defaults.set(summary, forKey: Keys.lastStatusText)
+            self.isSyncing = false
+            NotificationCenter.default.post(name: .myDouyinAutoSyncDidChange, object: self)
+        }
+    }
+
+    private func saveLocalAutoSnapshot(_ data: Data, name: String) {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("AutoSnapshots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let target = dir.appendingPathComponent(name)
+        try? data.write(to: target, options: .atomic)
+    }
+
+    func latestAutoSnapshotURL() -> URL? {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("AutoSnapshots", isDirectory: true)
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return files.first(where: { $0.pathExtension == "json" })
     }
 }

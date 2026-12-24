@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Darwin
 import MediaPlayer
 import UIKit
 
@@ -132,7 +133,15 @@ final class LongPlayerViewController: UIViewController {
     private let stageEpisodePill = PillBadgeView()
     private let liveGridButton = UIButton(type: .system)
     private let airPlayButton = AVRoutePickerView()
+    private let miniWindowButton = UIButton(type: .system)
     private let pipButton = UIButton(type: .system)
+    private var isMinimizedToFloatingWindow = false
+    private var abLoopStartSec: Double?
+    private var abLoopEndSec: Double?
+    private let scrubThumbContainer = LiquidGlassSurfaceView(variant: .clearOnMedia, cornerRadius: 12, isCapsule: false, interactive: false)
+    private let scrubThumbImageView = UIImageView()
+    private var lastThumbCaptureTime: CFTimeInterval = 0
+    private var thumbCaptureTask: Task<Void, Never>?
     private let moreButton = UIButton(type: .system)
     private let fullscreenButton = UIButton(type: .system)
 
@@ -506,7 +515,7 @@ final class LongPlayerViewController: UIViewController {
         }
         let isInteractiveDismiss = isBeingDismissed
             && (transitionCoordinator?.isInteractive == true || slideBackTransition?.isInteracting == true)
-        if isInteractiveDismiss {
+        if isInteractiveDismiss || isMinimizedToFloatingWindow {
             return
         }
         if isBeingDismissed {
@@ -518,9 +527,20 @@ final class LongPlayerViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        if isMinimizedToFloatingWindow { return }
         if isBeingDismissed || (presentingViewController == nil && navigationController == nil) {
             closeAllPlayback()
         }
+    }
+
+    func restoreFromInAppFloatingMiniPlayer() {
+        isMinimizedToFloatingWindow = false
+        engine.reattachVideoLayer()
+    }
+
+    func stopForFloatingMiniClose() {
+        isMinimizedToFloatingWindow = false
+        closeAllPlayback()
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -576,6 +596,10 @@ final class LongPlayerViewController: UIViewController {
             UIKeyCommand(title: "提高倍速", action: #selector(handleKeySpeedUp), input: "]", modifierFlags: []),
             UIKeyCommand(title: "上一集", action: #selector(handleKeyPrevEpisode), input: "p", modifierFlags: []),
             UIKeyCommand(title: "下一集", action: #selector(handleKeyNextEpisode), input: "n", modifierFlags: []),
+            UIKeyCommand(title: "应用内悬浮小窗", action: #selector(didTapMinimizeToFloatingWindow), input: "m", modifierFlags: .command),
+            UIKeyCommand(title: "逐帧后退", action: #selector(handleKeyStepBackFrame), input: ",", modifierFlags: []),
+            UIKeyCommand(title: "逐帧前进", action: #selector(handleKeyStepForwardFrame), input: ".", modifierFlags: []),
+            UIKeyCommand(title: "干净截屏存相册", action: #selector(handleKeyCleanScreenshot), input: "s", modifierFlags: [.command, .shift]),
             UIKeyCommand(title: "返回 / 退出全屏", action: #selector(handleKeyEscape), input: UIKeyCommand.inputEscape, modifierFlags: []),
         ]
         if supportsSidePanelToggle(at: view.bounds.size) {
@@ -1025,6 +1049,10 @@ final class LongPlayerViewController: UIViewController {
             airPlayButton.heightAnchor.constraint(equalToConstant: 40),
         ])
 
+        configurePlainHUDIcon(miniWindowButton, systemName: "rectangle.inset.bottomright.filled", size: 15)
+        miniWindowButton.accessibilityLabel = "收起为应用内悬浮小窗"
+        miniWindowButton.addTarget(self, action: #selector(didTapMinimizeToFloatingWindow), for: .touchUpInside)
+
         configurePlainHUDIcon(pipButton, systemName: "pip.enter", size: 16)
         pipButton.addTarget(self, action: #selector(didTapPiP), for: .touchUpInside)
 
@@ -1037,7 +1065,7 @@ final class LongPlayerViewController: UIViewController {
         moreButton.showsMenuAsPrimaryAction = true
         rebuildMoreMenu()
 
-        for control in [backButton, liveGridButton, pipButton, sidePanelToggleButton, moreButton] {
+        for control in [backButton, liveGridButton, miniWindowButton, pipButton, sidePanelToggleButton, moreButton] {
             control.enablePadPointerInteraction(style: .highlight)
             control.configurationUpdateHandler = { button in
                 button.animateLiquidPress(button.isHighlighted)
@@ -1050,9 +1078,32 @@ final class LongPlayerViewController: UIViewController {
         topBar.addArrangedSubview(UIView())
         topBar.addArrangedSubview(liveGridButton)
         topBar.addArrangedSubview(airPlayButton)
+        topBar.addArrangedSubview(miniWindowButton)
         topBar.addArrangedSubview(pipButton)
         topBar.addArrangedSubview(sidePanelToggleButton)
         topBar.addArrangedSubview(moreButton)
+
+        scrubThumbContainer.isImmersiveDark = true
+        scrubThumbContainer.isHidden = true
+        scrubThumbContainer.alpha = 0
+        scrubThumbContainer.isUserInteractionEnabled = false
+        scrubThumbContainer.translatesAutoresizingMaskIntoConstraints = false
+        scrubThumbImageView.contentMode = .scaleAspectFill
+        scrubThumbImageView.clipsToBounds = true
+        scrubThumbImageView.translatesAutoresizingMaskIntoConstraints = false
+        scrubThumbContainer.contentView.addSubview(scrubThumbImageView)
+        stageContainer.addSubview(scrubThumbContainer)
+        NSLayoutConstraint.activate([
+            scrubThumbContainer.centerXAnchor.constraint(equalTo: stageContainer.centerXAnchor),
+            scrubThumbContainer.bottomAnchor.constraint(equalTo: scrubPreviewPill.topAnchor, constant: -10),
+            scrubThumbContainer.widthAnchor.constraint(equalToConstant: 176),
+            scrubThumbContainer.heightAnchor.constraint(equalToConstant: 100),
+
+            scrubThumbImageView.topAnchor.constraint(equalTo: scrubThumbContainer.contentView.topAnchor),
+            scrubThumbImageView.leadingAnchor.constraint(equalTo: scrubThumbContainer.contentView.leadingAnchor),
+            scrubThumbImageView.trailingAnchor.constraint(equalTo: scrubThumbContainer.contentView.trailingAnchor),
+            scrubThumbImageView.bottomAnchor.constraint(equalTo: scrubThumbContainer.contentView.bottomAnchor),
+        ])
 
         topBarTopConstraint = topBar.topAnchor.constraint(equalTo: hudOverlay.topAnchor, constant: 2)
         topBarLeadingConstraint = topBar.leadingAnchor.constraint(equalTo: hudOverlay.leadingAnchor, constant: 6)
@@ -2594,6 +2645,75 @@ final class LongPlayerViewController: UIViewController {
                 self?.downloadCurrentEpisode()
             })
         }
+
+        actions.append(UIAction(
+            title: "收起为应用内悬浮小窗",
+            image: UIImage(systemName: "rectangle.inset.bottomright.filled")
+        ) { [weak self] _ in
+            self?.didTapMinimizeToFloatingWindow()
+        })
+
+        actions.append(UIAction(
+            title: "DLNA 投屏到电视 / 盒子",
+            image: UIImage(systemName: "tv.and.mediabox")
+        ) { [weak self] _ in
+            self?.presentDLNACastPicker()
+        })
+
+        if !isLiveMode {
+            let abTitle: String
+            if let a = abLoopStartSec, let b = abLoopEndSec {
+                abTitle = "A-B 循环（\(MediaFormat.clock(Int(a))) - \(MediaFormat.clock(Int(b)))）"
+            } else if let a = abLoopStartSec {
+                abTitle = "A-B 循环（已设 A：\(MediaFormat.clock(Int(a)))）"
+            } else {
+                abTitle = "A-B 区间循环"
+            }
+            let abMenu = UIMenu(title: abTitle, image: UIImage(systemName: "repeat"), children: [
+                UIAction(title: "设当前时间为 A 点") { [weak self] _ in
+                    guard let self else { return }
+                    self.abLoopStartSec = self.engine.currentSeconds
+                    if let b = self.abLoopEndSec, b <= self.engine.currentSeconds { self.abLoopEndSec = nil }
+                    self.rebuildMoreMenu()
+                    ToastPresenter.show("已设定 A 点：\(MediaFormat.clock(Int(self.engine.currentSeconds)))", in: self)
+                },
+                UIAction(title: "设当前时间为 B 点并开启循环") { [weak self] _ in
+                    guard let self else { return }
+                    let now = self.engine.currentSeconds
+                    let start = self.abLoopStartSec ?? max(0, now - 10)
+                    guard now > start + 0.5 else {
+                        ToastPresenter.show("B 点必须晚于 A 点", in: self)
+                        return
+                    }
+                    self.abLoopStartSec = start
+                    self.abLoopEndSec = now
+                    self.rebuildMoreMenu()
+                    ToastPresenter.show("已开启 A-B 循环：\(MediaFormat.clock(Int(start))) - \(MediaFormat.clock(Int(now)))", in: self)
+                },
+                UIAction(title: "清除 A-B 循环", attributes: .destructive) { [weak self] _ in
+                    guard let self else { return }
+                    self.abLoopStartSec = nil
+                    self.abLoopEndSec = nil
+                    self.rebuildMoreMenu()
+                    ToastPresenter.show("已关闭 A-B 循环", in: self)
+                },
+            ])
+            actions.append(abMenu)
+
+            let frameMenu = UIMenu(title: "逐帧步进与干净截屏", image: UIImage(systemName: "camera.viewfinder"), children: [
+                UIAction(title: "后退一帧（,）") { [weak self] _ in self?.handleKeyStepBackFrame() },
+                UIAction(title: "前进一帧（.）") { [weak self] _ in self?.handleKeyStepForwardFrame() },
+                UIAction(title: "干净截屏保存到相册") { [weak self] _ in self?.handleKeyCleanScreenshot() },
+            ])
+            actions.append(frameMenu)
+        }
+
+        actions.append(UIAction(
+            title: "弹幕屏蔽词管理（\(DanmakuCustomBlocklistStore.keywords().count)）",
+            image: UIImage(systemName: "text.badge.minus")
+        ) { [weak self] _ in
+            self?.presentDanmakuBlocklistManager()
+        })
 
         actions.append(UIAction(
             title: "分享视频",
@@ -4480,6 +4600,9 @@ final class LongPlayerViewController: UIViewController {
             UIView.animate(withDuration: 0.2) { self.singleStageArtwork.alpha = coverAlpha }
         }
         if !isLiveMode && !isScrubbing {
+            if let a = abLoopStartSec, let b = abLoopEndSec, b > a + 0.5, state.currentSec >= b {
+                engine.seek(to: a, exact: true)
+            }
             scrubber.maximumValue = Float(totalSeconds)
             scrubber.value = Float(min(currentSeconds, totalSeconds))
             timeLabel.text = "\(MediaFormat.clock(currentSeconds))/\(MediaFormat.clock(totalSeconds))"
@@ -5776,6 +5899,20 @@ final class LongPlayerViewController: UIViewController {
             lastScrubSeekTime = now
             engine.seek(to: target, exact: false)
         }
+        if !isLiveMode, now - lastThumbCaptureTime >= 0.28 {
+            lastThumbCaptureTime = now
+            thumbCaptureTask?.cancel()
+            thumbCaptureTask = Task { @MainActor [weak self] in
+                guard let self, self.isScrubbing else { return }
+                if let img = await self.engine.captureFrame(atSeconds: target, maxDimension: 260), self.isScrubbing {
+                    self.scrubThumbImageView.image = img
+                    if self.scrubThumbContainer.isHidden {
+                        self.scrubThumbContainer.isHidden = false
+                        UIView.animate(withDuration: 0.14) { self.scrubThumbContainer.alpha = 1 }
+                    }
+                }
+            }
+        }
         let newChapter = chapterIndex(for: target)
         if newChapter != panLastChapterIndex {
             panLastChapterIndex = newChapter
@@ -5787,9 +5924,115 @@ final class LongPlayerViewController: UIViewController {
 
     @objc private func scrubberEnd() {
         isScrubbing = false
+        thumbCaptureTask?.cancel()
+        UIView.animate(withDuration: 0.16, animations: {
+            self.scrubThumbContainer.alpha = 0
+        }) { _ in
+            self.scrubThumbContainer.isHidden = true
+        }
         engine.seek(to: Double(scrubber.value), exact: true)
         refreshDanmakuAndSubtitleVisuals()
         scheduleAutoHideHUD()
+    }
+
+    @objc private func didTapMinimizeToFloatingWindow() {
+        guard !useGrid else {
+            ToastPresenter.show("多屏直播暂不支持收起为悬浮小窗", in: self)
+            return
+        }
+        if isFullscreen {
+            exitFullscreen()
+        }
+        isMinimizedToFloatingWindow = true
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        router.minimizeLongPlayerToFloatingWindow(self, player: engine.avPlayer, card: card)
+    }
+
+    @objc private func handleKeyStepBackFrame() {
+        guard !isLiveMode else { return }
+        engine.stepFrame(by: -1)
+        ToastPresenter.show("已后退 1 帧", in: self)
+    }
+
+    @objc private func handleKeyStepForwardFrame() {
+        guard !isLiveMode else { return }
+        engine.stepFrame(by: 1)
+        ToastPresenter.show("已前进 1 帧", in: self)
+    }
+
+    @objc private func handleKeyCleanScreenshot() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let frame = await self.engine.captureFrame() {
+                MediaAlbumSaver.saveImage(frame, from: self)
+            } else {
+                ToastPresenter.show("当前视频流暂不支持直接抓帧截屏", in: self)
+            }
+        }
+    }
+
+    private func presentDanmakuBlocklistManager() {
+        let words = DanmakuCustomBlocklistStore.keywords()
+        let sheet = UIAlertController(
+            title: "弹幕屏蔽词管理",
+            message: words.isEmpty ? "支持普通关键词或 /正则/ 规则，命中后实时屏蔽。" : "当前规则（\(words.count) 条）：\(words.joined(separator: "、"))",
+            preferredStyle: .alert
+        )
+        sheet.addTextField { tf in
+            tf.placeholder = "输入屏蔽词或 /正则/"
+        }
+        sheet.addAction(UIAlertAction(title: "添加规则", style: .default) { [weak self] _ in
+            guard let self, let word = sheet.textFields?.first?.text else { return }
+            DanmakuCustomBlocklistStore.add(word)
+            self.rebuildMoreMenu()
+            ToastPresenter.show("已添加弹幕屏蔽规则：\(word)", in: self)
+        })
+        if !words.isEmpty {
+            sheet.addAction(UIAlertAction(title: "清空全部规则", style: .destructive) { [weak self] _ in
+                DanmakuCustomBlocklistStore.clear()
+                self?.rebuildMoreMenu()
+                ToastPresenter.show("已清空自定义弹幕屏蔽词", in: self)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "关闭", style: .cancel))
+        present(sheet, animated: true)
+    }
+
+    private func presentDLNACastPicker() {
+        guard let streamURL = session?.streamURL else {
+            ToastPresenter.show("当前尚未获取到可投屏的视频地址", in: self)
+            return
+        }
+        ToastPresenter.show("正在搜索同一 Wi-Fi 下的 DLNA 电视与盒子…", in: self)
+        let title = card.title
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let devices = await DLNACastManager.shared.discoverDevices(timeoutSeconds: 2.2)
+            let sheet = UIAlertController(
+                title: "DLNA 局域网投屏",
+                message: devices.isEmpty ? "未发现支持 UPnP / DLNA 的电视或盒子，请确认与设备在同一局域网并开启投屏服务。" : "选择目标设备立即推送播放流",
+                preferredStyle: .actionSheet
+            )
+            for device in devices {
+                sheet.addAction(UIAlertAction(title: "\(device.friendlyName) (\(device.host))", style: .default) { [weak self] _ in
+                    Task { @MainActor in
+                        do {
+                            try await DLNACastManager.shared.cast(url: streamURL, title: title, to: device)
+                            ToastPresenter.show("已投屏到「\(device.friendlyName)」", in: self)
+                        } catch {
+                            ToastPresenter.show("投屏失败：\(error.localizedDescription)", in: self)
+                        }
+                    }
+                })
+            }
+            sheet.addAction(UIAlertAction(title: "重新扫描", style: .default) { [weak self] _ in
+                self?.presentDLNACastPicker()
+            })
+            sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+            sheet.popoverPresentationController?.sourceView = self.moreButton
+            sheet.popoverPresentationController?.sourceRect = self.moreButton.bounds
+            self.present(sheet, animated: true)
+        }
     }
 
     @objc private func didTapPortraitTab(_ sender: UIButton) {
@@ -7132,5 +7375,157 @@ private final class StageSeekRippleView: UIView {
             isHidden = true
             transform = .identity
         }
+    }
+}
+
+// MARK: - Lightweight UPnP / DLNA LAN Cast Engine (SSDP + AVTransport SOAP)
+
+struct DLNADevice: Hashable, Sendable {
+    let friendlyName: String
+    let host: String
+    let locationURL: URL
+    let controlURL: URL
+}
+
+actor DLNACastManager {
+    static let shared = DLNACastManager()
+
+    func discoverDevices(timeoutSeconds: Double = 2.0) async -> [DLNADevice] {
+        let locations = await Task.detached(priority: .userInitiated) {
+            Self.ssdpDiscoverLocations(timeoutSeconds: timeoutSeconds)
+        }.value
+        var found: [DLNADevice] = []
+        var seenControls = Set<String>()
+        for loc in locations {
+            if let dev = await fetchDeviceDescription(locationURL: loc),
+               seenControls.insert(dev.controlURL.absoluteString).inserted {
+                found.append(dev)
+            }
+        }
+        return found.sorted { $0.friendlyName.localizedCaseInsensitiveCompare($1.friendlyName) == .orderedAscending }
+    }
+
+    func cast(url: URL, title: String, to device: DLNADevice) async throws {
+        let escapedURL = Self.xmlEscape(url.absoluteString)
+        let escapedTitle = Self.xmlEscape(title)
+        let didl = """
+        &lt;DIDL-Lite xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/&quot; xmlns:dc=&quot;http://purl.org/dc/elements/1.1/&quot; xmlns:upnp=&quot;urn:schemas-upnp-org:metadata-1-0/upnp/&quot;&gt;&lt;item id=&quot;0&quot; parentID=&quot;-1&quot; restricted=&quot;1&quot;&gt;&lt;dc:title&gt;\(escapedTitle)&lt;/dc:title&gt;&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;&lt;res protocolInfo=&quot;http-get:*:video/mp4:*&quot;&gt;\(escapedURL)&lt;/res&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;
+        """
+        let setBody = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+          <s:Body>
+            <u:SetAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
+              <InstanceID>0</InstanceID>
+              <CurrentURI>\(escapedURL)</CurrentURI>
+              <CurrentURIMetaData>\(didl)</CurrentURIMetaData>
+            </u:SetAVTransportURI>
+          </s:Body>
+        </s:Envelope>
+        """
+        try await sendSOAP(controlURL: device.controlURL, action: "SetAVTransportURI", body: setBody)
+
+        let playBody = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+          <s:Body>
+            <u:Play xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
+              <InstanceID>0</InstanceID>
+              <Speed>1</Speed>
+            </u:Play>
+          </s:Body>
+        </s:Envelope>
+        """
+        try await sendSOAP(controlURL: device.controlURL, action: "Play", body: playBody)
+    }
+
+    private func sendSOAP(controlURL: URL, action: String, body: String) async throws {
+        var req = URLRequest(url: controlURL)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 6
+        req.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
+        req.setValue("\"urn:schemas-upnp-org:service:AVTransport:1#\(action)\"", forHTTPHeaderField: "SOAPACTION")
+        req.httpBody = Data(body.utf8)
+        let (_, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw NSError(domain: "DLNACast", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "设备拒绝投屏（HTTP \(http.statusCode)）"])
+        }
+    }
+
+    private func fetchDeviceDescription(locationURL: URL) async -> DLNADevice? {
+        var req = URLRequest(url: locationURL)
+        req.timeoutInterval = 3
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let xml = String(data: data, encoding: .utf8) else { return nil }
+        let name = Self.extractXMLTag("friendlyName", from: xml) ?? (locationURL.host ?? "DLNA 设备")
+        guard let controlPath = Self.extractAVTransportControlURL(from: xml),
+              let controlURL = URL(string: controlPath, relativeTo: locationURL)?.absoluteURL else {
+            return nil
+        }
+        return DLNADevice(friendlyName: name, host: locationURL.host ?? "", locationURL: locationURL, controlURL: controlURL)
+    }
+
+    private static func extractXMLTag(_ tag: String, from xml: String) -> String? {
+        guard let open = xml.range(of: "<\(tag)>", options: .caseInsensitive),
+              let close = xml.range(of: "</\(tag)>", options: .caseInsensitive, range: open.upperBound..<xml.endIndex) else {
+            return nil
+        }
+        return String(xml[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func extractAVTransportControlURL(from xml: String) -> String? {
+        guard let svcRange = xml.range(of: "AVTransport", options: .caseInsensitive) else { return nil }
+        let tail = String(xml[svcRange.lowerBound...])
+        return extractXMLTag("controlURL", from: tail)
+    }
+
+    private static func xmlEscape(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    private static func ssdpDiscoverLocations(timeoutSeconds: Double) -> [URL] {
+        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0 else { return [] }
+        defer { close(fd) }
+
+        var tv = timeval(tv_sec: 0, tv_usec: 350_000)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var dest = sockaddr_in()
+        dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        dest.sin_family = sa_family_t(AF_INET)
+        dest.sin_port = in_port_t(1900).bigEndian
+        inet_pton(AF_INET, "239.255.255.250", &dest.sin_addr)
+
+        let probe = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n"
+        probe.withCString { cstr in
+            withUnsafePointer(to: &dest) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                    _ = sendto(fd, cstr, strlen(cstr), 0, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+        }
+
+        var found: [URL] = []
+        var seen = Set<String>()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            let received = recv(fd, &buffer, buffer.count, 0)
+            if received <= 0 { continue }
+            guard let text = String(bytes: buffer[0..<received], encoding: .utf8) else { continue }
+            for line in text.components(separatedBy: "\r\n") {
+                if line.lowercased().hasPrefix("location:") {
+                    let raw = line.dropFirst("location:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if seen.insert(raw).inserted, let url = URL(string: raw) {
+                        found.append(url)
+                    }
+                }
+            }
+        }
+        return found
     }
 }

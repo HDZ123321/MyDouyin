@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 
 enum AppTab: Int, CaseIterable, Sendable {
@@ -140,6 +141,82 @@ final class MainShellController: UIViewController {
     private var regularMiniBarConstraints: [NSLayoutConstraint] = []
     private var miniBarVisible = false
 
+    // In-app floating mini video player (YouTube/Bilibili-style Picture-in-App)
+    private let floatingMiniVideoView = FloatingMiniVideoView()
+    private var isFloatingVideoVisible = false
+
+    // Top Liquid Glass clipboard quick-jump banner
+    private var activeClipboardBanner: ClipboardLinkBannerView?
+    private let incognitoBadgePill = UILabel()
+
+    /// Main content area bounds in `targetView` coordinates so ToastPresenter centers cleanly
+    /// beside the 240pt iPad floating sidebar rather than cutting across both columns.
+    func toastContentFrame(in targetView: UIView) -> CGRect? {
+        if isRegularLayout == true, !isSidebarEffectivelyCollapsed, regularContentHost.bounds.width > 120 {
+            return regularContentHost.convert(regularContentHost.bounds, to: targetView)
+        }
+        return view.convert(view.bounds, to: targetView)
+    }
+
+    func showFloatingMiniVideo(
+        player: AVPlayer,
+        card: MediaCard,
+        onExpand: @escaping () -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        floatingMiniVideoView.attach(player: player, card: card, onExpand: onExpand, onClose: onClose)
+        if !isFloatingVideoVisible {
+            isFloatingVideoVisible = true
+            floatingMiniVideoView.isHidden = false
+            floatingMiniVideoView.alpha = 0
+            floatingMiniVideoView.transform = CGAffineTransform(scaleX: 0.88, y: 0.88)
+            floatingMiniVideoView.positionInDefaultCorner(in: view, sidebarInset: isRegularLayout == true && !isSidebarEffectivelyCollapsed ? Self.sidebarWidth : 0)
+            view.bringSubviewToFront(floatingMiniVideoView)
+            UIView.animate(
+                withDuration: Theme.LiquidGlass.Motion.releaseDuration,
+                delay: 0,
+                usingSpringWithDamping: 0.82,
+                initialSpringVelocity: 0.4,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.floatingMiniVideoView.alpha = 1
+                self.floatingMiniVideoView.transform = .identity
+            }
+        } else {
+            view.bringSubviewToFront(floatingMiniVideoView)
+        }
+    }
+
+    func hideFloatingMiniVideo() {
+        guard isFloatingVideoVisible || !floatingMiniVideoView.isHidden else { return }
+        isFloatingVideoVisible = false
+        floatingMiniVideoView.detach()
+        UIView.animate(withDuration: 0.2, animations: {
+            self.floatingMiniVideoView.alpha = 0
+            self.floatingMiniVideoView.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+        }) { _ in
+            self.floatingMiniVideoView.isHidden = true
+            self.floatingMiniVideoView.transform = .identity
+        }
+    }
+
+    func showClipboardBanner(for link: ClipboardDetectedLink) {
+        activeClipboardBanner?.dismiss(animated: false)
+        let banner = ClipboardLinkBannerView(
+            link: link,
+            onOpen: { [weak self] in
+                guard let self else { return }
+                self.activeClipboardBanner = nil
+                self.router.handleClipboardLink(link)
+            },
+            onDismiss: { [weak self] in
+                self?.activeClipboardBanner = nil
+            }
+        )
+        activeClipboardBanner = banner
+        banner.present(in: view, hostFrame: toastContentFrame(in: view) ?? view.bounds)
+    }
+
     var activeNavigationController: UINavigationController {
         navControllers[selectedTab.rawValue]
     }
@@ -178,6 +255,8 @@ final class MainShellController: UIViewController {
             makeKeyCommand(title: "聚合直播", input: "5", action: #selector(handleModeGroup5)),
             makeKeyCommand(title: "阅读听书", input: "6", action: #selector(handleModeGroup6)),
             makeKeyCommand(title: "插件", input: "7", action: #selector(handlePluginModeShortcut)),
+            makeKeyCommand(title: "新建窗口", input: "n", action: #selector(handleNewWindowShortcut)),
+            UIKeyCommand(title: "无痕浏览", action: #selector(handleIncognitoShortcut), input: "i", modifierFlags: [.command, .shift]),
             makeKeyCommand(title: "刷新当前页面", input: "r", action: #selector(handleRefreshShortcut)),
             makeKeyCommand(title: "搜索", input: "k", action: #selector(handleSearchShortcut)),
             makeKeyCommand(title: "设置", input: ",", action: #selector(handleSettingsShortcut)),
@@ -216,10 +295,12 @@ final class MainShellController: UIViewController {
         setupRegularChrome()
         setupMiniAudioBar()
         setupUnifiedBottomDock()
+        setupFloatingMiniVideo()
 
         updateAdaptiveLayout(force: true)
         syncAccentColors()
         syncAudioBar(animated: false)
+        syncPrivacyIndicators()
 
         observeHorizontalSizeClassChange { vc in
             vc.updateAdaptiveLayout(force: false)
@@ -252,9 +333,56 @@ final class MainShellController: UIViewController {
             name: .myDouyinSettingsSaveFailed,
             object: store
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handlePrivacyDidChange),
+            name: .myDouyinPrivacyDidChange,
+            object: nil
+        )
+    }
+
+    private func setupFloatingMiniVideo() {
+        floatingMiniVideoView.isHidden = true
+        floatingMiniVideoView.alpha = 0
+        view.addSubview(floatingMiniVideoView)
+    }
+
+    private func syncPrivacyIndicators() {
+        let incognito = PrivacySecurityManager.shared.isIncognitoEnabled
+        incognitoBadgePill.isHidden = !incognito
+    }
+
+    @objc private func handlePrivacyDidChange() {
+        syncPrivacyIndicators()
+        refreshSidebarSelections()
+    }
+
+    @objc private func handleNewWindowShortcut() {
+        router.openNewWindow(mode: store.activeMode)
+    }
+
+    @objc private func handleIncognitoShortcut() {
+        let next = !PrivacySecurityManager.shared.isIncognitoEnabled
+        PrivacySecurityManager.shared.isIncognitoEnabled = next
+        ToastPresenter.show(next ? "已开启无痕浏览：不记录历史与搜索" : "已关闭无痕浏览", in: self)
     }
 
     func selectTab(_ tab: AppTab, triggerReselectAction: Bool = true) {
+        if tab == .library, PrivacySecurityManager.shared.needsLibraryUnlock {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let ok = await PrivacySecurityManager.shared.authenticate(
+                    reason: "验证身份以访问受保护的片库与收藏",
+                    scopeKey: "library"
+                )
+                if ok {
+                    self.selectTab(tab, triggerReselectAction: triggerReselectAction)
+                } else {
+                    ToastPresenter.show("未通过隐私验证", in: self)
+                }
+            }
+            return
+        }
         if selectedTab == tab {
             let wasAtRoot = activeNavigationController.viewControllers.count <= 1
             activeNavigationController.popToRootViewController(animated: true)
@@ -548,18 +676,24 @@ final class MainShellController: UIViewController {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithDefaultBackground()
         appearance.backgroundEffect = UIBlurEffect(style: .systemChromeMaterial)
-        appearance.backgroundColor = Theme.canvas.withAlphaComponent(0.76)
-        appearance.shadowColor = Theme.hairline
+        appearance.backgroundColor = Theme.LiquidGlass.tintedSurface
+        appearance.shadowColor = Theme.LiquidGlass.edgeStroke
         appearance.titleTextAttributes = [
             .foregroundColor: Theme.textPrimary,
-            .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
+            .font: UIFont.systemFont(ofSize: 17, weight: .bold),
         ]
         appearance.largeTitleTextAttributes = [
             .foregroundColor: Theme.textPrimary,
             .font: Theme.Font.pageTitle(),
         ]
+        let scrollEdge = UINavigationBarAppearance()
+        scrollEdge.configureWithOpaqueBackground()
+        scrollEdge.backgroundColor = Theme.canvas
+        scrollEdge.shadowColor = .clear
+        scrollEdge.titleTextAttributes = appearance.titleTextAttributes
+        scrollEdge.largeTitleTextAttributes = appearance.largeTitleTextAttributes
         nav.navigationBar.standardAppearance = appearance
-        nav.navigationBar.scrollEdgeAppearance = appearance
+        nav.navigationBar.scrollEdgeAppearance = scrollEdge
         nav.navigationBar.compactAppearance = appearance
         nav.navigationBar.isTranslucent = true
     }
@@ -816,7 +950,26 @@ final class MainShellController: UIViewController {
         sidebarBrandSubtitle.font = Theme.Font.meta()
         sidebarBrandSubtitle.textColor = Theme.textSecondary
 
-        let titleStack = UIStackView(arrangedSubviews: [nameLabel, sidebarBrandSubtitle])
+        incognitoBadgePill.text = "无痕"
+        incognitoBadgePill.font = .systemFont(ofSize: 10, weight: .bold)
+        incognitoBadgePill.textColor = .white
+        incognitoBadgePill.backgroundColor = Theme.LiquidGlass.focus
+        incognitoBadgePill.textAlignment = .center
+        incognitoBadgePill.applyContinuousCorners(7)
+        incognitoBadgePill.clipsToBounds = true
+        incognitoBadgePill.isHidden = !PrivacySecurityManager.shared.isIncognitoEnabled
+        incognitoBadgePill.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            incognitoBadgePill.widthAnchor.constraint(greaterThanOrEqualToConstant: 30),
+            incognitoBadgePill.heightAnchor.constraint(equalToConstant: 16),
+        ])
+
+        let subtitleRow = UIStackView(arrangedSubviews: [sidebarBrandSubtitle, incognitoBadgePill])
+        subtitleRow.axis = .horizontal
+        subtitleRow.spacing = 5
+        subtitleRow.alignment = .center
+
+        let titleStack = UIStackView(arrangedSubviews: [nameLabel, subtitleRow])
         titleStack.axis = .vertical
         titleStack.spacing = 1
         titleStack.translatesAutoresizingMaskIntoConstraints = false
@@ -899,7 +1052,17 @@ final class MainShellController: UIViewController {
                         )
                     }
                 }
-                return UIMenu(title: group.title, children: actions)
+                var menuChildren: [UIMenuElement] = actions
+                if let firstMode = modes.first {
+                    let openNewWindow = UIAction(
+                        title: "在新窗口打开",
+                        image: UIImage(systemName: "plus.rectangle.on.rectangle")
+                    ) { [weak self] _ in
+                        self?.router.openNewWindow(mode: firstMode)
+                    }
+                    menuChildren.append(UIMenu(title: "", options: .displayInline, children: [openNewWindow]))
+                }
+                return UIMenu(title: group.title, children: menuChildren)
             }
             sidebarGroupButtons[group] = row
             sidebarGroupsStack.addArrangedSubview(row)
@@ -926,9 +1089,22 @@ final class MainShellController: UIViewController {
                 tile.accessibilityIdentifier = "sidebar.plugin.\(pluginMode.rawValue)"
                 tile.onTap = { [weak self] in
                     guard let self else { return }
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    self.store.selectMode(pluginMode)
-                    self.selectTab(.discover, triggerReselectAction: false)
+                    self.selectModeWithPrivacyGuard(pluginMode)
+                }
+                tile.menuProvider = { [weak self] in
+                    guard let self else { return nil }
+                    let isLocked = PrivacySecurityManager.shared.lockedModeIDs.contains(pluginMode.rawValue)
+                    let openWindow = UIAction(title: "在新窗口打开", image: UIImage(systemName: "plus.rectangle.on.rectangle")) { [weak self] _ in
+                        self?.router.openNewWindow(mode: pluginMode)
+                    }
+                    let toggleLock = UIAction(
+                        title: isLocked ? "取消隐私锁" : "加隐私锁（\(PrivacySecurityManager.shared.biometricDisplayName)）",
+                        image: UIImage(systemName: isLocked ? "lock.open" : "lock.fill")
+                    ) { [weak self] _ in
+                        PrivacySecurityManager.shared.toggleLock(for: pluginMode)
+                        ToastPresenter.show(isLocked ? "已取消「\(pluginMode.label)」隐私锁" : "已为「\(pluginMode.label)」启用隐私锁", in: self)
+                    }
+                    return UIMenu(title: pluginMode.label, children: [openWindow, toggleLock])
                 }
                 sidebarPluginButtons[pluginMode] = tile
                 rowStack.addArrangedSubview(tile)
@@ -1220,6 +1396,29 @@ final class MainShellController: UIViewController {
             applyNavigationBarAppearance(to: nav)
         }
         syncAccentColors()
+    }
+
+    private func selectModeWithPrivacyGuard(_ mode: ModeID) {
+        if PrivacySecurityManager.shared.isModeLocked(mode) {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let ok = await PrivacySecurityManager.shared.authenticate(
+                    reason: "验证身份以进入「\(mode.label)」",
+                    scopeKey: "mode:\(mode.rawValue)"
+                )
+                guard ok else {
+                    ToastPresenter.show("未通过隐私验证", in: self)
+                    return
+                }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                self.store.selectMode(mode)
+                self.selectTab(.discover, triggerReselectAction: false)
+            }
+            return
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        store.selectMode(mode)
+        selectTab(.discover, triggerReselectAction: false)
     }
 
     @objc private func handleModeDidChange() {
@@ -1765,6 +1964,7 @@ private final class SidebarModeRowButton: UIControl {
 @MainActor
 private final class SidebarPluginTileButton: UIControl {
     var onTap: (() -> Void)?
+    var menuProvider: (() -> UIMenu?)?
 
     private let activeTintView = UIView()
     private let iconContainer = UIView()
@@ -1777,6 +1977,8 @@ private final class SidebarPluginTileButton: UIControl {
         super.init(frame: frame)
         applyContinuousCorners(10)
         clipsToBounds = true
+        isContextMenuInteractionEnabled = true
+        showsMenuAsPrimaryAction = false
 
         activeTintView.isUserInteractionEnabled = false
         activeTintView.translatesAutoresizingMaskIntoConstraints = false
@@ -1804,17 +2006,17 @@ private final class SidebarPluginTileButton: UIControl {
         addSubview(titleLabel)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 62),
+            heightAnchor.constraint(equalToConstant: 56),
 
             activeTintView.topAnchor.constraint(equalTo: topAnchor),
             activeTintView.leadingAnchor.constraint(equalTo: leadingAnchor),
             activeTintView.trailingAnchor.constraint(equalTo: trailingAnchor),
             activeTintView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            iconContainer.topAnchor.constraint(equalTo: topAnchor, constant: 7),
+            iconContainer.topAnchor.constraint(equalTo: topAnchor, constant: 5),
             iconContainer.centerXAnchor.constraint(equalTo: centerXAnchor),
-            iconContainer.widthAnchor.constraint(equalToConstant: 30),
-            iconContainer.heightAnchor.constraint(equalToConstant: 30),
+            iconContainer.widthAnchor.constraint(equalToConstant: 28),
+            iconContainer.heightAnchor.constraint(equalToConstant: 28),
 
             iconView.topAnchor.constraint(equalTo: iconContainer.topAnchor),
             iconView.leadingAnchor.constraint(equalTo: iconContainer.leadingAnchor),
@@ -1878,5 +2080,445 @@ private final class SidebarPluginTileButton: UIControl {
 
     @objc private func didTap() {
         onTap?()
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let provider = menuProvider else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            provider()
+        }
+    }
+}
+
+// MARK: - In-App Floating Mini Video Player (Liquid Glass Picture-in-App)
+
+@MainActor
+final class FloatingMiniVideoView: UIView {
+    private let glassFrame = LiquidGlassSurfaceView(variant: .clearOnMedia, cornerRadius: 18, isCapsule: false, interactive: true)
+    private let playerHost = PlayerLayerHostView()
+    private let controlsOverlay = UIView()
+    private let titleLabel = UILabel()
+    private let playPauseButton = UIButton(type: .system)
+    private let forwardButton = UIButton(type: .system)
+    private let expandButton = UIButton(type: .system)
+    private let closeButton = UIButton(type: .system)
+
+    private weak var boundPlayer: AVPlayer?
+    private var onExpand: (() -> Void)?
+    private var onClose: (() -> Void)?
+    private var currentWidth: CGFloat = 300
+    private var dragStartCenter: CGPoint = .zero
+    private var pinchStartWidth: CGFloat = 300
+    private var controlsVisible = true
+    private var hideWorkItem: DispatchWorkItem?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        setup()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setup() {
+        backgroundColor = .clear
+        glassFrame.isImmersiveDark = true
+        glassFrame.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassFrame)
+
+        playerHost.backgroundColor = .black
+        playerHost.translatesAutoresizingMaskIntoConstraints = false
+        glassFrame.contentView.addSubview(playerHost)
+
+        controlsOverlay.backgroundColor = UIColor.black.withAlphaComponent(0.38)
+        controlsOverlay.translatesAutoresizingMaskIntoConstraints = false
+        glassFrame.contentView.addSubview(controlsOverlay)
+
+        titleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        titleLabel.textColor = .white
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        configureButton(closeButton, symbol: "xmark", size: 13, action: #selector(didTapClose))
+        configureButton(expandButton, symbol: "arrow.up.left.and.arrow.down.right", size: 13, action: #selector(didTapExpand))
+        configureButton(playPauseButton, symbol: "pause.fill", size: 20, action: #selector(didTapPlayPause))
+        configureButton(forwardButton, symbol: "goforward.15", size: 16, action: #selector(didTapForward))
+
+        controlsOverlay.addSubview(titleLabel)
+        controlsOverlay.addSubview(closeButton)
+        controlsOverlay.addSubview(expandButton)
+        controlsOverlay.addSubview(playPauseButton)
+        controlsOverlay.addSubview(forwardButton)
+
+        NSLayoutConstraint.activate([
+            glassFrame.topAnchor.constraint(equalTo: topAnchor),
+            glassFrame.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassFrame.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassFrame.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            playerHost.topAnchor.constraint(equalTo: glassFrame.contentView.topAnchor),
+            playerHost.leadingAnchor.constraint(equalTo: glassFrame.contentView.leadingAnchor),
+            playerHost.trailingAnchor.constraint(equalTo: glassFrame.contentView.trailingAnchor),
+            playerHost.bottomAnchor.constraint(equalTo: glassFrame.contentView.bottomAnchor),
+
+            controlsOverlay.topAnchor.constraint(equalTo: glassFrame.contentView.topAnchor),
+            controlsOverlay.leadingAnchor.constraint(equalTo: glassFrame.contentView.leadingAnchor),
+            controlsOverlay.trailingAnchor.constraint(equalTo: glassFrame.contentView.trailingAnchor),
+            controlsOverlay.bottomAnchor.constraint(equalTo: glassFrame.contentView.bottomAnchor),
+
+            closeButton.topAnchor.constraint(equalTo: controlsOverlay.topAnchor, constant: 6),
+            closeButton.leadingAnchor.constraint(equalTo: controlsOverlay.leadingAnchor, constant: 6),
+            closeButton.widthAnchor.constraint(equalToConstant: 32),
+            closeButton.heightAnchor.constraint(equalToConstant: 32),
+
+            expandButton.topAnchor.constraint(equalTo: controlsOverlay.topAnchor, constant: 6),
+            expandButton.trailingAnchor.constraint(equalTo: controlsOverlay.trailingAnchor, constant: -6),
+            expandButton.widthAnchor.constraint(equalToConstant: 32),
+            expandButton.heightAnchor.constraint(equalToConstant: 32),
+
+            playPauseButton.centerXAnchor.constraint(equalTo: controlsOverlay.centerXAnchor, constant: -22),
+            playPauseButton.centerYAnchor.constraint(equalTo: controlsOverlay.centerYAnchor),
+            playPauseButton.widthAnchor.constraint(equalToConstant: 44),
+            playPauseButton.heightAnchor.constraint(equalToConstant: 44),
+
+            forwardButton.leadingAnchor.constraint(equalTo: playPauseButton.trailingAnchor, constant: 8),
+            forwardButton.centerYAnchor.constraint(equalTo: controlsOverlay.centerYAnchor),
+            forwardButton.widthAnchor.constraint(equalToConstant: 40),
+            forwardButton.heightAnchor.constraint(equalToConstant: 40),
+
+            titleLabel.leadingAnchor.constraint(equalTo: controlsOverlay.leadingAnchor, constant: 10),
+            titleLabel.trailingAnchor.constraint(equalTo: controlsOverlay.trailingAnchor, constant: -10),
+            titleLabel.bottomAnchor.constraint(equalTo: controlsOverlay.bottomAnchor, constant: -8),
+        ])
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        addGestureRecognizer(tap)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(didTapExpand))
+        doubleTap.numberOfTapsRequired = 2
+        addGestureRecognizer(doubleTap)
+        tap.require(toFail: doubleTap)
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        addGestureRecognizer(pan)
+
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        addGestureRecognizer(pinch)
+
+        enablePadPointerInteraction(style: .lift)
+        accessibilityIdentifier = "shell.floatingMiniVideo"
+    }
+
+    private func configureButton(_ button: UIButton, symbol: String, size: CGFloat, action: Selector) {
+        let cfg = UIImage.SymbolConfiguration(pointSize: size, weight: .semibold)
+        button.setImage(UIImage(systemName: symbol, withConfiguration: cfg), for: .normal)
+        button.tintColor = .white
+        button.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        button.applyContinuousCorners(16)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: action, for: .touchUpInside)
+        button.enablePadPointerInteraction(style: .highlight)
+    }
+
+    func attach(player: AVPlayer, card: MediaCard, onExpand: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.boundPlayer = player
+        self.onExpand = onExpand
+        self.onClose = onClose
+        playerHost.playerLayer.player = player
+        playerHost.playerLayer.videoGravity = .resizeAspect
+        titleLabel.text = card.title
+        syncPlayPauseIcon()
+        showControlsTemporarily()
+    }
+
+    func detach() {
+        hideWorkItem?.cancel()
+        playerHost.playerLayer.player = nil
+        boundPlayer = nil
+        onExpand = nil
+        onClose = nil
+    }
+
+    func positionInDefaultCorner(in container: UIView, sidebarInset: CGFloat) {
+        let isPad = container.traitCollection.userInterfaceIdiom == .pad
+        currentWidth = isPad ? 320 : min(container.bounds.width * 0.56, 236)
+        let height = round(currentWidth * 9.0 / 16.0)
+        let safe = container.safeAreaInsets
+        let x = max(sidebarInset + 16, container.bounds.width - currentWidth - 18)
+        let y = max(safe.top + 16, container.bounds.height - safe.bottom - height - 92)
+        frame = CGRect(x: x, y: y, width: currentWidth, height: height)
+    }
+
+    private func syncPlayPauseIcon() {
+        let isPlaying = (boundPlayer?.rate ?? 0) > 0.05
+        let cfg = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+        playPauseButton.setImage(UIImage(systemName: isPlaying ? "pause.fill" : "play.fill", withConfiguration: cfg), for: .normal)
+    }
+
+    private func showControlsTemporarily() {
+        hideWorkItem?.cancel()
+        controlsVisible = true
+        UIView.animate(withDuration: 0.18) { self.controlsOverlay.alpha = 1 }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.controlsVisible = false
+            UIView.animate(withDuration: 0.24) { self.controlsOverlay.alpha = 0 }
+        }
+        hideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2, execute: work)
+    }
+
+    @objc private func handleTap() {
+        if controlsVisible {
+            hideWorkItem?.cancel()
+            controlsVisible = false
+            UIView.animate(withDuration: 0.2) { self.controlsOverlay.alpha = 0 }
+        } else {
+            syncPlayPauseIcon()
+            showControlsTemporarily()
+        }
+    }
+
+    @objc private func didTapPlayPause() {
+        guard let player = boundPlayer else { return }
+        if player.rate > 0.05 {
+            player.pause()
+        } else {
+            player.play()
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        syncPlayPauseIcon()
+        showControlsTemporarily()
+    }
+
+    @objc private func didTapForward() {
+        guard let player = boundPlayer else { return }
+        let target = CMTimeAdd(player.currentTime(), CMTime(seconds: 15, preferredTimescale: 600))
+        player.seek(to: target)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        showControlsTemporarily()
+    }
+
+    @objc private func didTapExpand() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        onExpand?()
+    }
+
+    @objc private func didTapClose() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onClose?()
+    }
+
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        guard let parent = superview else { return }
+        switch gesture.state {
+        case .began:
+            dragStartCenter = center
+            animateLiquidDragStretch(active: true)
+        case .changed:
+            let t = gesture.translation(in: parent)
+            center = CGPoint(x: dragStartCenter.x + t.x, y: dragStartCenter.y + t.y)
+        case .ended, .cancelled:
+            animateLiquidDragStretch(active: false)
+            snapToNearestCorner(in: parent, velocity: gesture.velocity(in: parent))
+        default:
+            break
+        }
+    }
+
+    @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
+        guard let parent = superview else { return }
+        switch gesture.state {
+        case .began:
+            pinchStartWidth = bounds.width
+        case .changed:
+            let minW: CGFloat = parent.traitCollection.userInterfaceIdiom == .pad ? 240 : 180
+            let maxW: CGFloat = parent.traitCollection.userInterfaceIdiom == .pad ? 440 : min(parent.bounds.width - 32, 320)
+            let targetW = min(max(pinchStartWidth * gesture.scale, minW), maxW)
+            let targetH = round(targetW * 9.0 / 16.0)
+            let oldCenter = center
+            bounds = CGRect(x: 0, y: 0, width: targetW, height: targetH)
+            center = oldCenter
+            currentWidth = targetW
+        case .ended, .cancelled:
+            snapToNearestCorner(in: parent, velocity: .zero)
+        default:
+            break
+        }
+    }
+
+    private func snapToNearestCorner(in parent: UIView, velocity: CGPoint) {
+        let safe = parent.safeAreaInsets
+        let margin: CGFloat = 16
+        let halfW = bounds.width / 2
+        let halfH = bounds.height / 2
+        let projectedX = center.x + velocity.x * 0.08
+        let projectedY = center.y + velocity.y * 0.08
+
+        let leftX = safe.left + margin + halfW
+        let rightX = parent.bounds.width - safe.right - margin - halfW
+        let topY = safe.top + margin + halfH
+        let bottomY = parent.bounds.height - safe.bottom - 86 - halfH
+
+        let targetX = abs(projectedX - leftX) < abs(projectedX - rightX) ? leftX : rightX
+        let targetY = min(max(projectedY, topY), max(topY, bottomY))
+
+        UIView.animate(
+            withDuration: Theme.LiquidGlass.Motion.releaseDuration,
+            delay: 0,
+            usingSpringWithDamping: 0.80,
+            initialSpringVelocity: 0.3,
+            options: [.allowUserInteraction, .beginFromCurrentState]
+        ) {
+            self.center = CGPoint(x: targetX, y: targetY)
+        }
+    }
+}
+
+@MainActor
+private final class PlayerLayerHostView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+
+// MARK: - Top Clipboard Smart Link Liquid Glass Banner
+
+@MainActor
+private final class ClipboardLinkBannerView: UIView {
+    private let glass = LiquidGlassSurfaceView(variant: .transientSheet, isCapsule: true, interactive: true)
+    private let onOpen: () -> Void
+    private let onDismiss: () -> Void
+    private var autoHideTask: DispatchWorkItem?
+
+    init(link: ClipboardDetectedLink, onOpen: @escaping () -> Void, onDismiss: @escaping () -> Void) {
+        self.onOpen = onOpen
+        self.onDismiss = onDismiss
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glass)
+
+        let badge = UILabel()
+        badge.text = link.badgeLabel
+        badge.font = .systemFont(ofSize: 11, weight: .bold)
+        badge.textColor = .white
+        badge.backgroundColor = Theme.LiquidGlass.focus
+        badge.textAlignment = .center
+        badge.applyContinuousCorners(9)
+        badge.clipsToBounds = true
+        badge.setContentHuggingPriority(.required, for: .horizontal)
+        badge.translatesAutoresizingMaskIntoConstraints = false
+
+        let textLabel = UILabel()
+        textLabel.text = "剪贴板链接：\(link.displayTitle)"
+        textLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        textLabel.textColor = Theme.textPrimary
+        textLabel.lineBreakMode = .byTruncatingTail
+        textLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let openBtn = UIButton(type: .system)
+        openBtn.setTitle("打开", for: .normal)
+        openBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .bold)
+        openBtn.tintColor = Theme.LiquidGlass.focus
+        openBtn.setContentHuggingPriority(.required, for: .horizontal)
+        openBtn.addTarget(self, action: #selector(didTapOpen), for: .touchUpInside)
+        openBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)), for: .normal)
+        closeBtn.tintColor = Theme.textTertiary
+        closeBtn.addTarget(self, action: #selector(didTapDismiss), for: .touchUpInside)
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        glass.contentView.addSubview(badge)
+        glass.contentView.addSubview(textLabel)
+        glass.contentView.addSubview(openBtn)
+        glass.contentView.addSubview(closeBtn)
+
+        NSLayoutConstraint.activate([
+            glass.topAnchor.constraint(equalTo: topAnchor),
+            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+            heightAnchor.constraint(equalToConstant: 46),
+
+            badge.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 12),
+            badge.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
+            badge.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
+            badge.heightAnchor.constraint(equalToConstant: 20),
+
+            textLabel.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 8),
+            textLabel.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
+            textLabel.trailingAnchor.constraint(lessThanOrEqualTo: openBtn.leadingAnchor, constant: -8),
+
+            openBtn.trailingAnchor.constraint(equalTo: closeBtn.leadingAnchor, constant: -6),
+            openBtn.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
+
+            closeBtn.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -10),
+            closeBtn.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
+            closeBtn.widthAnchor.constraint(equalToConstant: 28),
+            closeBtn.heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func present(in container: UIView, hostFrame: CGRect) {
+        alpha = 0
+        transform = CGAffineTransform(translationX: 0, y: -18).scaledBy(x: 0.96, y: 0.96)
+        container.addSubview(self)
+        let centerOffsetX = hostFrame.midX - container.bounds.midX
+        let maxW = min(max(hostFrame.width - 32, 260), 480)
+        NSLayoutConstraint.activate([
+            centerXAnchor.constraint(equalTo: container.centerXAnchor, constant: centerOffsetX),
+            topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor, constant: 10),
+            widthAnchor.constraint(lessThanOrEqualToConstant: maxW),
+        ])
+        UIView.animate(
+            withDuration: Theme.LiquidGlass.Motion.releaseDuration,
+            delay: 0,
+            usingSpringWithDamping: 0.82,
+            initialSpringVelocity: 0.3,
+            options: [.allowUserInteraction]
+        ) {
+            self.alpha = 1
+            self.transform = .identity
+        }
+        let work = DispatchWorkItem { [weak self] in self?.dismiss(animated: true) }
+        autoHideTask = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: work)
+    }
+
+    func dismiss(animated: Bool) {
+        autoHideTask?.cancel()
+        let finish = {
+            self.removeFromSuperview()
+            self.onDismiss()
+        }
+        if animated {
+            UIView.animate(withDuration: 0.2, animations: {
+                self.alpha = 0
+                self.transform = CGAffineTransform(translationX: 0, y: -14)
+            }) { _ in finish() }
+        } else {
+            finish()
+        }
+    }
+
+    @objc private func didTapOpen() {
+        autoHideTask?.cancel()
+        removeFromSuperview()
+        onOpen()
+    }
+
+    @objc private func didTapDismiss() {
+        dismiss(animated: true)
     }
 }

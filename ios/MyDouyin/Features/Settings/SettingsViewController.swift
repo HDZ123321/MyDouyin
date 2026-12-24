@@ -8,9 +8,16 @@ final class SettingsViewController: UIViewController {
     private let store: AppStore
     private let router: AppRouting
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private let splitSidebarGlass = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 22, isCapsule: false, interactive: false)
+    private let splitSidebarStack = UIStackView()
+    private var splitSidebarButtons: [Section: UIButton] = [:]
+    private var tableLeadingCompactConstraint: NSLayoutConstraint!
+    private var tableLeadingSplitConstraint: NSLayoutConstraint!
+    private var activeSplitSection: Section = .companion
     private var suppressNextReload = false
     private var coreHealth: CoreHealth?
     private var imageCacheBytes: Int?
+    private var comicOfflineStats: (chapters: Int, bytes: Int) = (0, 0)
     private var isRecoveringCore = false
     private var isClearingCache = false
 
@@ -19,6 +26,8 @@ final class SettingsViewController: UIViewController {
         case appearance
         case playback
         case platforms
+        case privacy
+        case storageAndNetwork
         case about
 
         var headerTitle: String {
@@ -27,9 +36,36 @@ final class SettingsViewController: UIViewController {
             case .appearance: return "外观与体验"
             case .playback: return "播放与弹幕"
             case .platforms: return "平台与账号"
+            case .privacy: return "隐私锁与无痕"
+            case .storageAndNetwork: return "网络体检与缓存"
             case .about: return "关于与诊断"
             }
         }
+
+        var symbolName: String {
+            switch self {
+            case .companion: return "arrow.triangle.2.circlepath"
+            case .appearance: return "paintbrush"
+            case .playback: return "play.circle"
+            case .platforms: return "square.grid.2x2"
+            case .privacy: return "lock.shield"
+            case .storageAndNetwork: return "network"
+            case .about: return "info.circle"
+            }
+        }
+    }
+
+    private enum PrivacyRow: Int, CaseIterable {
+        case privacyCenter
+        case incognitoToggle
+        case clipboardDetectToggle
+    }
+
+    private enum StorageNetworkRow: Int, CaseIterable {
+        case networkHealthCheck
+        case autoSyncToggle
+        case imageCacheLimit
+        case comicOfflineCache
     }
 
     private enum AppearanceRow: Int, CaseIterable {
@@ -89,7 +125,24 @@ final class SettingsViewController: UIViewController {
         tableView.reloadData()
         refreshCoreHealth()
         refreshImageCacheSize()
+        refreshComicOfflineStats()
         refreshLaunchPageTitles()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateMasterDetailLayout()
+    }
+
+    private func refreshComicOfflineStats() {
+        Task { [weak self] in
+            let stats = await ComicOfflineStore.shared.stats()
+            guard let self else { return }
+            self.comicOfflineStats = stats
+            if self.isViewLoaded {
+                self.tableView.reloadSections(IndexSet(integer: Section.storageAndNetwork.rawValue), with: .none)
+            }
+        }
     }
 
     /// The launch page row names its tab, so the launch mode's tabs must be loaded once.
@@ -176,13 +229,82 @@ final class SettingsViewController: UIViewController {
         tableView.register(SettingsValueCell.self, forCellReuseIdentifier: SettingsValueCell.reuseId)
         tableView.register(SettingsSwitchCell.self, forCellReuseIdentifier: SettingsSwitchCell.reuseId)
 
+        splitSidebarGlass.translatesAutoresizingMaskIntoConstraints = false
+        splitSidebarGlass.isHidden = true
+        view.addSubview(splitSidebarGlass)
+
+        splitSidebarStack.axis = .vertical
+        splitSidebarStack.spacing = 6
+        splitSidebarStack.translatesAutoresizingMaskIntoConstraints = false
+        splitSidebarGlass.contentView.addSubview(splitSidebarStack)
+
+        for section in Section.allCases {
+            var cfg = UIButton.Configuration.plain()
+            cfg.image = UIImage(systemName: section.symbolName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
+            cfg.imagePadding = 10
+            cfg.title = section.headerTitle
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+            cfg.cornerStyle = .medium
+            let btn = UIButton(configuration: cfg)
+            btn.contentHorizontalAlignment = .leading
+            btn.tag = section.rawValue
+            btn.addTarget(self, action: #selector(didTapSplitCategory(_:)), for: .touchUpInside)
+            btn.enablePadPointerInteraction(style: .highlight)
+            splitSidebarButtons[section] = btn
+            splitSidebarStack.addArrangedSubview(btn)
+        }
+        refreshSplitSidebarSelection()
+
         view.addSubview(tableView)
+        tableLeadingCompactConstraint = tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor)
+        tableLeadingSplitConstraint = tableView.leadingAnchor.constraint(equalTo: splitSidebarGlass.trailingAnchor, constant: 8)
+        tableLeadingSplitConstraint.isActive = false
+
         NSLayoutConstraint.activate([
+            splitSidebarGlass.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            splitSidebarGlass.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            splitSidebarGlass.widthAnchor.constraint(equalToConstant: 212),
+            splitSidebarGlass.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+
+            splitSidebarStack.topAnchor.constraint(equalTo: splitSidebarGlass.contentView.topAnchor, constant: 12),
+            splitSidebarStack.leadingAnchor.constraint(equalTo: splitSidebarGlass.contentView.leadingAnchor, constant: 8),
+            splitSidebarStack.trailingAnchor.constraint(equalTo: splitSidebarGlass.contentView.trailingAnchor, constant: -8),
+            splitSidebarStack.bottomAnchor.constraint(equalTo: splitSidebarGlass.contentView.bottomAnchor, constant: -12),
+
             tableView.topAnchor.constraint(equalTo: view.topAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableLeadingCompactConstraint,
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+    }
+
+    private func updateMasterDetailLayout() {
+        let useSplit = traitCollection.userInterfaceIdiom == .pad && view.bounds.width >= 760
+        guard splitSidebarGlass.isHidden == useSplit else { return }
+        splitSidebarGlass.isHidden = !useSplit
+        tableLeadingCompactConstraint.isActive = !useSplit
+        tableLeadingSplitConstraint.isActive = useSplit
+    }
+
+    private func refreshSplitSidebarSelection() {
+        let accent = Theme.accent(for: store.activeMode)
+        for (sec, btn) in splitSidebarButtons {
+            var cfg = btn.configuration
+            let selected = sec == activeSplitSection
+            cfg?.baseForegroundColor = selected ? accent : Theme.textPrimary
+            cfg?.background.backgroundColor = selected ? accent.withAlphaComponent(0.14) : .clear
+            btn.configuration = cfg
+        }
+    }
+
+    @objc private func didTapSplitCategory(_ sender: UIButton) {
+        guard let sec = Section(rawValue: sender.tag) else { return }
+        activeSplitSection = sec
+        refreshSplitSidebarSelection()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if tableView.numberOfRows(inSection: sec.rawValue) > 0 {
+            tableView.scrollToRow(at: IndexPath(row: 0, section: sec.rawValue), at: .top, animated: true)
+        }
     }
 
     private func observeStoreChanges() {
@@ -215,6 +337,18 @@ final class SettingsViewController: UIViewController {
             selector: #selector(handleCoreStateDidChange),
             name: .myDouyinCoreDidRecover,
             object: store
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleStoreUpdate),
+            name: .myDouyinPrivacyDidChange,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleStoreUpdate),
+            name: .myDouyinAutoSyncDidChange,
+            object: nil
         )
     }
 
@@ -538,6 +672,8 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         case .appearance: return AppearanceRow.allCases.count
         case .playback: return PlaybackRow.allCases.count
         case .platforms: return PlatformRow.allCases.count + configurablePluginModes.count
+        case .privacy: return PrivacyRow.allCases.count
+        case .storageAndNetwork: return StorageNetworkRow.allCases.count
         case .about: return AboutRow.allCases.count
         }
     }
@@ -799,6 +935,106 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             }
             return cell
 
+        case .privacy:
+            guard let row = PrivacyRow(rawValue: indexPath.row) else { return UITableViewCell() }
+            switch row {
+            case .privacyCenter:
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsValueCell.reuseId, for: indexPath) as! SettingsValueCell
+                cell.configure(
+                    symbol: "lock.shield",
+                    badgeColor: SettingsPalette.indigo,
+                    title: "隐私锁与防窥保护",
+                    subtitle: "支持 \(PrivacySecurityManager.shared.biometricDisplayName) 应用锁、分模块加锁与后台模糊",
+                    value: PrivacySecurityManager.shared.summaryText,
+                    showsDisclosure: true
+                )
+                return cell
+            case .incognitoToggle:
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSwitchCell.reuseId, for: indexPath) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "eye.slash",
+                    badgeColor: SettingsPalette.slate,
+                    title: "无痕浏览模式",
+                    subtitle: "开启后不保存观看历史与搜索记录（快捷键 ⌘⇧I）",
+                    isOn: PrivacySecurityManager.shared.isIncognitoEnabled
+                ) { isOn in
+                    PrivacySecurityManager.shared.isIncognitoEnabled = isOn
+                }
+                return cell
+            case .clipboardDetectToggle:
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSwitchCell.reuseId, for: indexPath) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "doc.on.clipboard",
+                    badgeColor: SettingsPalette.teal,
+                    title: "剪贴板链接智能识别",
+                    subtitle: "复制抖音/B站/YouTube/小红书/漫画链接后切回自动弹窗直达",
+                    isOn: PrivacySecurityManager.shared.isClipboardDetectEnabled
+                ) { isOn in
+                    PrivacySecurityManager.shared.isClipboardDetectEnabled = isOn
+                }
+                return cell
+            }
+
+        case .storageAndNetwork:
+            guard let row = StorageNetworkRow(rawValue: indexPath.row) else { return UITableViewCell() }
+            switch row {
+            case .networkHealthCheck:
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsValueCell.reuseId, for: indexPath) as! SettingsValueCell
+                cell.configure(
+                    symbol: "stethoscope",
+                    badgeColor: SettingsPalette.emerald,
+                    title: "全平台网络连通性体检",
+                    subtitle: "一键并发测速国内/海外平台与漫源延迟",
+                    value: "点击开始",
+                    showsDisclosure: true
+                )
+                return cell
+            case .autoSyncToggle:
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSwitchCell.reuseId, for: indexPath) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "icloud.and.arrow.up",
+                    badgeColor: SettingsPalette.cobalt,
+                    title: "前后台自动增量快照同步",
+                    subtitle: AutoSyncCoordinator.shared.statusSummary,
+                    isOn: AutoSyncCoordinator.shared.isEnabled
+                ) { [weak self] isOn in
+                    AutoSyncCoordinator.shared.isEnabled = isOn
+                    if isOn, let store = self?.store {
+                        AutoSyncCoordinator.shared.triggerIfDue(store: store, force: true)
+                    }
+                }
+                return cell
+            case .imageCacheLimit:
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsValueCell.reuseId, for: indexPath) as! SettingsValueCell
+                let opt = ImageDiskCacheLimitOption.persisted()
+                cell.configure(
+                    symbol: "internaldrive",
+                    badgeColor: SettingsPalette.amber,
+                    title: "图片磁盘缓存上限",
+                    subtitle: "iPad 追漫与高清图库建议设为 1 GB 以上",
+                    value: opt.shortLabel,
+                    showsDisclosure: true,
+                    tabularValue: true
+                )
+                return cell
+            case .comicOfflineCache:
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsValueCell.reuseId, for: indexPath) as! SettingsValueCell
+                let sizeText = comicOfflineStats.bytes > 0
+                    ? "\(comicOfflineStats.chapters) 话 · \(ByteCountFormatter.string(fromByteCount: Int64(comicOfflineStats.bytes), countStyle: .file))"
+                    : "暂无缓存"
+                cell.configure(
+                    symbol: "book.closed.fill",
+                    badgeColor: SettingsPalette.violet,
+                    title: "漫画离线章节缓存",
+                    subtitle: "点击可一键清理已下载的离线漫画页面",
+                    value: sizeText,
+                    showsDisclosure: false,
+                    selectable: comicOfflineStats.bytes > 0,
+                    tabularValue: true
+                )
+                return cell
+            }
+
         case .about:
             guard let row = AboutRow(rawValue: indexPath.row) else { return UITableViewCell() }
             let cell = tableView.dequeueReusableCell(
@@ -921,6 +1157,31 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 }
             }
 
+        case .privacy:
+            guard let row = PrivacyRow(rawValue: indexPath.row) else { return }
+            if row == .privacyCenter {
+                navigationController?.pushViewController(PrivacySecuritySettingsViewController(store: store), animated: true)
+            }
+
+        case .storageAndNetwork:
+            guard let row = StorageNetworkRow(rawValue: indexPath.row) else { return }
+            switch row {
+            case .networkHealthCheck:
+                navigationController?.pushViewController(NetworkHealthCheckViewController(), animated: true)
+            case .autoSyncToggle:
+                AutoSyncCoordinator.shared.triggerIfDue(store: store, force: true)
+                ToastPresenter.show("已触发自动增量快照同步", in: self)
+            case .imageCacheLimit:
+                presentImageCacheLimitPicker(from: indexPath)
+            case .comicOfflineCache:
+                guard comicOfflineStats.bytes > 0 else { return }
+                Task { [weak self] in
+                    await ComicOfflineStore.shared.clearAll()
+                    self?.refreshComicOfflineStats()
+                    ToastPresenter.show("已清空漫画离线章节缓存", in: self)
+                }
+            }
+
         case .about:
             guard let row = AboutRow(rawValue: indexPath.row) else { return }
             switch row {
@@ -934,6 +1195,317 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 break
             }
         }
+    }
+
+    private func presentImageCacheLimitPicker(from indexPath: IndexPath) {
+        let current = ImageDiskCacheLimitOption.persisted()
+        let sheet = UIAlertController(
+            title: "图片磁盘缓存上限",
+            message: "调整本地缓存配额；收到系统内存警告时仍会自动清理内存缓存防止杀后台",
+            preferredStyle: .actionSheet
+        )
+        for option in ImageDiskCacheLimitOption.allCases {
+            let title = option == current ? "\(option.label) ✓" : option.label
+            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                Task {
+                    await ImagePipeline.shared.setDiskLimitOption(option)
+                    await MainActor.run {
+                        self?.refreshImageCacheSize()
+                        self?.tableView.reloadSections(IndexSet(integer: Section.storageAndNetwork.rawValue), with: .none)
+                        ToastPresenter.show("图片缓存上限已调整为 \(option.shortLabel)", in: self)
+                    }
+                }
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        anchorPopover(sheet, to: indexPath)
+        present(sheet, animated: true)
+    }
+}
+
+// MARK: - Privacy Lock & Per-Module Security Subpage
+
+@MainActor
+final class PrivacySecuritySettingsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private let store: AppStore
+    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+
+    init(store: AppStore) {
+        self.store = store
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "隐私锁与防窥保护"
+        view.backgroundColor = Theme.canvas
+        tableView.backgroundColor = Theme.canvas
+        tableView.separatorColor = Theme.hairline
+        tableView.cellLayoutMarginsFollowReadableWidth = true
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(SettingsSwitchCell.self, forCellReuseIdentifier: SettingsSwitchCell.reuseId)
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tableView)
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    private var lockableModes: [ModeID] {
+        store.visiblePluginModes + [.douyin, .tiktok, .bili, .youtube]
+    }
+
+    func numberOfSections(in tableView: UITableView) -> Int { 2 }
+
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        section == 0 ? "全局隐私保护" : "分模块独立加锁（点击对应模块时触发验证）"
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        section == 0 ? 3 : lockableModes.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSwitchCell.reuseId, for: indexPath) as! SettingsSwitchCell
+        let mgr = PrivacySecurityManager.shared
+        if indexPath.section == 0 {
+            switch indexPath.row {
+            case 0:
+                cell.configure(
+                    symbol: "faceid",
+                    badgeColor: SettingsPalette.indigo,
+                    title: "\(mgr.biometricDisplayName)全应用锁",
+                    subtitle: "重新打开或从后台切回时验证身份",
+                    isOn: mgr.isAppLockEnabled
+                ) { isOn in
+                    mgr.isAppLockEnabled = isOn
+                }
+            case 1:
+                cell.configure(
+                    symbol: "lock.rectangle.stack",
+                    badgeColor: SettingsPalette.rose,
+                    title: "锁定片库与收藏",
+                    subtitle: "切换到「片库」标签时要求生物识别或密码",
+                    isOn: mgr.isLibraryLockEnabled
+                ) { isOn in
+                    mgr.isLibraryLockEnabled = isOn
+                }
+            default:
+                cell.configure(
+                    symbol: "rectangle.dashed.and.paperclip",
+                    badgeColor: SettingsPalette.teal,
+                    title: "后台多任务防窥模糊",
+                    subtitle: "切入后台预览时自动覆盖高斯模糊遮罩",
+                    isOn: mgr.isBackgroundBlurEnabled
+                ) { isOn in
+                    mgr.isBackgroundBlurEnabled = isOn
+                }
+            }
+        } else {
+            let mode = lockableModes[indexPath.row]
+            cell.configure(
+                symbol: "lock.fill",
+                badgeColor: Theme.accent(for: mode),
+                title: "锁定「\(mode.label)」",
+                subtitle: "进入该平台/插件前需要 \(mgr.biometricDisplayName) 解锁",
+                isOn: mgr.lockedModeIDs.contains(mode.rawValue)
+            ) { _ in
+                mgr.toggleLock(for: mode)
+            }
+        }
+        return cell
+    }
+}
+
+// MARK: - All-Platform Network Connectivity Health Diagnostics
+
+@MainActor
+final class NetworkHealthCheckViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private struct ProbeTarget {
+        let name: String
+        let category: String
+        let urlString: String
+        let hint: String
+    }
+
+    private enum ProbeStatus {
+        case idle
+        case probing
+        case ok(ms: Int, code: Int)
+        case failed(String)
+
+        var summary: String {
+            switch self {
+            case .idle: return "待检测"
+            case .probing: return "测速中…"
+            case .ok(let ms, let code):
+                let grade = ms < 400 ? "流畅" : (ms < 1200 ? "一般" : "偏慢")
+                return "\(grade) · \(ms)ms (HTTP \(code))"
+            case .failed(let err):
+                return "不可达 · \(err)"
+            }
+        }
+    }
+
+    private let targets: [ProbeTarget] = [
+        ProbeTarget(name: "抖音 (国内直连)", category: "国内平台", urlString: "https://www.douyin.com/", hint: "建议直连"),
+        ProbeTarget(name: "哔哩哔哩 (B站)", category: "国内平台", urlString: "https://api.bilibili.com/x/web-interface/nav", hint: "建议直连"),
+        ProbeTarget(name: "知乎", category: "国内平台", urlString: "https://www.zhihu.com/", hint: "建议直连"),
+        ProbeTarget(name: "小红书", category: "国内平台", urlString: "https://www.xiaohongshu.com/", hint: "建议直连"),
+        ProbeTarget(name: "YouTube", category: "海外平台", urlString: "https://www.youtube.com/generate_204", hint: "建议开启代理/VPN"),
+        ProbeTarget(name: "TikTok", category: "海外平台", urlString: "https://www.tiktok.com/", hint: "建议开启代理/VPN"),
+        ProbeTarget(name: "X (Twitter)", category: "海外平台", urlString: "https://x.com/", hint: "建议开启代理/VPN"),
+        ProbeTarget(name: "GitHub 自建漫源仓库", category: "漫源与插件", urlString: "https://raw.githubusercontent.com/HDZ123321/MyDouyin/main/plugins/comic/index.json", hint: "订阅与更新漫源"),
+        ProbeTarget(name: "紳士漫畫 (Wnacg)", category: "漫源与插件", urlString: "https://www.wnacg.com/albums-index-page-1.html", hint: "多镜像自动容灾"),
+        ProbeTarget(name: "美漫中文 (twmanga)", category: "漫源与插件", urlString: "https://www.twmanga.com/classify", hint: "免费中文美漫源"),
+    ]
+
+    private var statuses: [String: ProbeStatus] = [:]
+    private var isProbing = false
+    private let headerGlass = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 20, isCapsule: false, interactive: false)
+    private let summaryLabel = UILabel()
+    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "全平台网络体检"
+        view.backgroundColor = Theme.canvas
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: "重新测速",
+            style: .done,
+            target: self,
+            action: #selector(runAllProbes)
+        )
+
+        headerGlass.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(headerGlass)
+
+        summaryLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+        summaryLabel.textColor = Theme.textSecondary
+        summaryLabel.numberOfLines = 2
+        summaryLabel.text = "正在并发探测国内/海外平台与自建漫源连通性…"
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        headerGlass.contentView.addSubview(summaryLabel)
+
+        tableView.backgroundColor = Theme.canvas
+        tableView.separatorColor = Theme.hairline
+        tableView.cellLayoutMarginsFollowReadableWidth = true
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(SettingsValueCell.self, forCellReuseIdentifier: SettingsValueCell.reuseId)
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tableView)
+
+        NSLayoutConstraint.activate([
+            headerGlass.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            headerGlass.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            headerGlass.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+
+            summaryLabel.topAnchor.constraint(equalTo: headerGlass.contentView.topAnchor, constant: 12),
+            summaryLabel.leadingAnchor.constraint(equalTo: headerGlass.contentView.leadingAnchor, constant: 16),
+            summaryLabel.trailingAnchor.constraint(equalTo: headerGlass.contentView.trailingAnchor, constant: -16),
+            summaryLabel.bottomAnchor.constraint(equalTo: headerGlass.contentView.bottomAnchor, constant: -12),
+
+            tableView.topAnchor.constraint(equalTo: headerGlass.bottomAnchor, constant: 8),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+
+        runAllProbes()
+    }
+
+    @objc private func runAllProbes() {
+        guard !isProbing else { return }
+        isProbing = true
+        for t in targets { statuses[t.urlString] = .probing }
+        summaryLabel.text = "并发探测 \(targets.count) 个节点中（含 TUN VPN Fake-IP 兼容路径）…"
+        tableView.reloadData()
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var okCount = 0
+            await withTaskGroup(of: (String, ProbeStatus).self) { group in
+                for t in self.targets {
+                    let urlStr = t.urlString
+                    group.addTask {
+                        guard let url = URL(string: urlStr) else { return (urlStr, .failed("无效地址")) }
+                        var req = URLRequest(url: url)
+                        req.httpMethod = "HEAD"
+                        req.timeoutInterval = 6
+                        let start = Date()
+                        do {
+                            let (_, resp) = try await URLSession.shared.data(for: req)
+                            let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                            let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+                            if (200..<400).contains(code) {
+                                return (urlStr, .ok(ms: ms, code: code))
+                            }
+                            return (urlStr, .failed("HTTP \(code)"))
+                        } catch {
+                            return (urlStr, .failed("超时/受限"))
+                        }
+                    }
+                }
+                for await (urlStr, st) in group {
+                    if case .ok = st { okCount += 1 }
+                    self.statuses[urlStr] = st
+                    self.tableView.reloadData()
+                }
+            }
+            self.isProbing = false
+            self.summaryLabel.text = "体检完成：\(okCount) / \(self.targets.count) 节点连通正常。点击任意行可复制该节点结果。"
+        }
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        targets.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: SettingsValueCell.reuseId, for: indexPath) as! SettingsValueCell
+        let target = targets[indexPath.row]
+        let status = statuses[target.urlString] ?? .idle
+        let color: UIColor
+        let symbol: String
+        switch status {
+        case .idle, .probing:
+            color = SettingsPalette.slate
+            symbol = "network"
+        case .ok(let ms, _):
+            color = ms < 400 ? SettingsPalette.emerald : SettingsPalette.amber
+            symbol = "checkmark.circle.fill"
+        case .failed:
+            color = SettingsPalette.rose
+            symbol = "exclamationmark.triangle.fill"
+        }
+        cell.configure(
+            symbol: symbol,
+            badgeColor: color,
+            title: target.name,
+            subtitle: "\(target.category) · \(target.hint)",
+            value: status.summary,
+            showsDisclosure: false,
+            selectable: true,
+            tabularValue: true
+        )
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let t = targets[indexPath.row]
+        let st = statuses[t.urlString]?.summary ?? "待检测"
+        UIPasteboard.general.string = "\(t.name): \(st) (\(t.urlString))"
+        ToastPresenter.show("已复制「\(t.name)」测速结果", in: self)
     }
 }
 

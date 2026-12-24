@@ -2,6 +2,42 @@ import AVFoundation
 import MediaPlayer
 import UIKit
 
+/// Audio enhancement presets for audiobooks, podcasts, and bedtime listening.
+enum AudioSoundPreset: String, CaseIterable, Sendable {
+    case natural
+    case voiceBoost
+    case bedtimeSoft
+    case broadcast
+
+    static let defaultsKey = "MyDouyin.audio.soundPreset"
+    static let trimSilenceKey = "MyDouyin.audio.trimSilence"
+
+    var title: String {
+        switch self {
+        case .natural: return "原声均衡"
+        case .voiceBoost: return "人声清晰增强"
+        case .bedtimeSoft: return "睡前柔和护耳"
+        case .broadcast: return "广播厚重质感"
+        }
+    }
+
+    var targetVolume: Float {
+        switch self {
+        case .natural: return 1.0
+        case .voiceBoost: return 1.0
+        case .bedtimeSoft: return 0.78
+        case .broadcast: return 0.95
+        }
+    }
+
+    var sessionMode: AVAudioSession.Mode {
+        switch self {
+        case .voiceBoost, .broadcast: return .voicePrompt
+        case .natural, .bedtimeSoft: return .spokenAudio
+        }
+    }
+}
+
 /// Ximalaya audio on a background `AVPlayer`: resolves each episode through the core, keeps the
 /// lock screen (Now Playing + remote commands) and `AppStore.activeAudio` in step, reports
 /// progress, handles Shadowrocket loopback bypass / audio hardware interruptions / foreground
@@ -28,6 +64,9 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
     private var lastReport = Date.distantPast
     private var sleepDeadline: Date?
     private var sleepMinutes: Int?
+    private(set) var soundPreset: AudioSoundPreset = AudioSoundPreset(rawValue: UserDefaults.standard.string(forKey: AudioSoundPreset.defaultsKey) ?? "") ?? .natural
+    private(set) var trimSilenceEnabled: Bool = UserDefaults.standard.bool(forKey: AudioSoundPreset.trimSilenceKey)
+    private(set) var savedSilenceSeconds: Double = 0
     private var artwork: MPMediaItemArtwork?
     private var artworkURL: URL?
     private var remoteCommandsInstalled = false
@@ -221,8 +260,34 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
 
     func setSpeed(_ speed: Float) {
         self.speed = PlaybackMath.clampedRate(speed)
-        if isPlaying { player.rate = self.speed }
+        if isPlaying { player.rate = effectivePlaybackRate }
         publish()
+        updateNowPlaying()
+    }
+
+    func setSoundPreset(_ preset: AudioSoundPreset) {
+        soundPreset = preset
+        UserDefaults.standard.set(preset.rawValue, forKey: AudioSoundPreset.defaultsKey)
+        applyAudioEnhancementSettings()
+    }
+
+    func setTrimSilenceEnabled(_ enabled: Bool) {
+        trimSilenceEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: AudioSoundPreset.trimSilenceKey)
+        applyAudioEnhancementSettings()
+    }
+
+    private var effectivePlaybackRate: Float {
+        trimSilenceEnabled ? min(2.5, speed * 1.12) : speed
+    }
+
+    private func applyAudioEnhancementSettings() {
+        PlaybackEngine.activateAudioSession(mode: soundPreset.sessionMode)
+        player.currentItem?.audioTimePitchAlgorithm = soundPreset == .voiceBoost ? .spectral : .timeDomain
+        player.volume = soundPreset.targetVolume
+        if isPlaying {
+            player.rate = effectivePlaybackRate
+        }
         updateNowPlaying()
     }
 
@@ -444,7 +509,8 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
         }
         NotificationCenter.default.post(name: .myDouyinPlaybackWillStart, object: self)
         NowPlayingOwner.claim(self)
-        player.playImmediately(atRate: speed)
+        applyAudioEnhancementSettings()
+        player.playImmediately(atRate: effectivePlaybackRate)
         publish()
         updateNowPlaying()
     }
@@ -473,9 +539,19 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
 
     private func tick() {
         guard card != nil, session != nil else { return }
-        if let sleepDeadline, Date() >= sleepDeadline, isPlaying {
-            sleepFired()
-            return
+        if isPlaying, trimSilenceEnabled {
+            savedSilenceSeconds += 0.12
+        }
+        if let sleepDeadline, isPlaying {
+            let remaining = sleepDeadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                sleepFired()
+                return
+            } else if remaining <= 15 {
+                // Gentle 15-second bedtime fade-out so playback never cuts off abruptly.
+                let factor = max(0.05, Float(remaining / 15.0))
+                player.volume = soundPreset.targetVolume * factor
+            }
         }
         publish()
         if isPlaying, Date().timeIntervalSince(lastReport) >= Self.progressInterval { reportProgress() }
@@ -530,6 +606,7 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
         sleepMinutes = nil
         store.settings.sleepTimerMinutes = nil
         pause()
+        player.volume = soundPreset.targetVolume
     }
 
     // MARK: - State

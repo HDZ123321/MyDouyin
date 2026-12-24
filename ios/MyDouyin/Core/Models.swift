@@ -259,13 +259,25 @@ enum ComicReadingMode: String, CaseIterable, Hashable, Sendable {
     case webtoon
     case pagedLTR
     case pagedRTL
+    case spreadLTR
+    case spreadRTL
 
     var label: String {
         switch self {
         case .webtoon: return "条漫"
         case .pagedLTR: return "左开"
         case .pagedRTL: return "右开"
+        case .spreadLTR: return "双页左"
+        case .spreadRTL: return "双页右"
         }
+    }
+
+    var isSpread: Bool {
+        self == .spreadLTR || self == .spreadRTL
+    }
+
+    var isRTL: Bool {
+        self == .pagedRTL || self == .spreadRTL
     }
 }
 

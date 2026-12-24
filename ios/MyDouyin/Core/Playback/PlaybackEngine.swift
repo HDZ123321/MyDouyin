@@ -244,6 +244,52 @@ final class PlaybackEngine: NSObject {
         player.rate == 0 && player.timeControlStatus == .paused
     }
 
+    /// Underlying player exposed for in-app floating mini video handoff.
+    var avPlayer: AVPlayer { player }
+
+    /// Reattaches the primary `AVPlayerLayer` after returning from the in-app floating mini player.
+    func reattachVideoLayer() {
+        videoView.playerLayer.player = player
+    }
+
+    /// Steps forward or backward by `count` video frames when paused or playing.
+    func stepFrame(by count: Int) {
+        player.pause()
+        player.currentItem?.step(byCount: count)
+    }
+
+    /// Captures a clean video frame at the current playback time (or `atSeconds` for scrubber preview).
+    func captureFrame(atSeconds: Double? = nil, maxDimension: CGFloat = 0) async -> UIImage? {
+        guard let item = player.currentItem else { return nil }
+        let asset = item.asset
+        let targetTime: CMTime = {
+            if let atSeconds, atSeconds.isFinite, atSeconds >= 0 {
+                return CMTime(seconds: atSeconds, preferredTimescale: 600)
+            }
+            return player.currentTime()
+        }()
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.4, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.4, preferredTimescale: 600)
+        if maxDimension > 0 {
+            generator.maximumSize = CGSize(width: maxDimension, height: maxDimension)
+        }
+        let settled = UnfairLock(initialState: false)
+        return await withCheckedContinuation { continuation in
+            generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: targetTime)]) { _, cgImage, _, _, _ in
+                let shouldResume = settled.withLock { done -> Bool in
+                    if done { return false }
+                    done = true
+                    return true
+                }
+                if shouldResume {
+                    continuation.resume(returning: cgImage.map { UIImage(cgImage: $0) })
+                }
+            }
+        }
+    }
+
     /// Engines sharing a group do not pause each other; by default each engine is its own group.
     weak var group: AnyObject?
 

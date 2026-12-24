@@ -25,12 +25,50 @@ struct DanmakuBullet: Hashable, Sendable {
     let startSec: Double
 }
 
-/// Drops danmaku whose text contains a blocked word (case-insensitive, the core's `danmakuBlock`).
+/// Local persistent custom danmaku blocklist (keywords & regex patterns).
+enum DanmakuCustomBlocklistStore {
+    private static let key = "MyDouyin.local.danmakuCustomBlocklist"
+
+    static func keywords(defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: key) ?? []
+    }
+
+    static func add(_ raw: String, defaults: UserDefaults = .standard) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var list = keywords(defaults: defaults)
+        guard !list.contains(trimmed) else { return }
+        list.append(trimmed)
+        defaults.set(list, forKey: key)
+    }
+
+    static func remove(_ word: String, defaults: UserDefaults = .standard) {
+        var list = keywords(defaults: defaults)
+        list.removeAll { $0 == word }
+        defaults.set(list, forKey: key)
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+    }
+}
+
+/// Drops danmaku whose text contains a blocked word or regex pattern (merges core `danmakuBlock`
+/// with user-defined local `DanmakuCustomBlocklistStore`).
 enum DanmakuFilter {
     static func apply(_ items: [CoreDanmakuItem], blocklist: [String]) -> [CoreDanmakuItem] {
-        let words = blocklist.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let merged = blocklist + DanmakuCustomBlocklistStore.keywords()
+        let words = merged.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !words.isEmpty else { return items.filter { !$0.text.isEmpty } }
         return items.filter { item in
-            !item.text.isEmpty && !words.contains { item.text.range(of: $0, options: .caseInsensitive) != nil }
+            guard !item.text.isEmpty else { return false }
+            return !words.contains { pattern in
+                if pattern.hasPrefix("/") && pattern.hasSuffix("/") && pattern.count > 2 {
+                    let regexBody = String(pattern.dropFirst().dropLast())
+                    return item.text.range(of: regexBody, options: [.regularExpression, .caseInsensitive]) != nil
+                }
+                return item.text.range(of: pattern, options: .caseInsensitive) != nil
+            }
         }
     }
 

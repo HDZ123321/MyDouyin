@@ -1908,22 +1908,25 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     private func enabledComicSources(for mode: ModeID) -> [ComicSourceMetaData] {
         if let cached = enabledComicSourcesByMode[mode], !cached.isEmpty {
-            return cached
+            return ComicSourceOrderStore.ordered(cached, for: mode)
         }
         // Fallback to filterBar options already loaded by the current channel when source metadata is still warming.
+        let base: [ComicSourceMetaData]
         if let chId = activeChannel?.id,
            let groups = lastFiltersByChannel[ChannelFilterScope(mode: mode, channelId: chId)],
            let srcGroup = groups.first(where: { $0.key == "source" }),
            srcGroup.options.count > 1 {
-            return srcGroup.options.map { opt in
+            base = srcGroup.options.map { opt in
                 var meta = ComicSourceMetaData()
                 meta.key = opt.value
                 meta.name = opt.label
                 meta.enabled = true
                 return meta
             }
+        } else {
+            base = enabledComicSourcesByMode[mode] ?? []
         }
-        return enabledComicSourcesByMode[mode] ?? []
+        return ComicSourceOrderStore.ordered(base, for: mode)
     }
 
     private func persistedActiveComicSourceKey(for mode: ModeID) -> String? {

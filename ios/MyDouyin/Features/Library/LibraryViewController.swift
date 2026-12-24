@@ -63,8 +63,17 @@ final class LibraryViewController: UIViewController {
     private let searchController = UISearchController(searchResultsController: nil)
 
     private let segmentContainer = UIView()
+    private let segmentGlass = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 18, isCapsule: false, interactive: false)
     private let segmentControl = UISegmentedControl(items: LibraryTab.allCases.map(\.title))
     private let segmentHairline = UIView()
+    private let padSidebarGlass = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 22, isCapsule: false, interactive: false)
+    private let padSidebarStack = UIStackView()
+    private var padSidebarButtons: [LibraryTab: UIButton] = [:]
+    private let padComicCacheBadge = UILabel()
+    private var collectionTopCompactConstraint: NSLayoutConstraint!
+    private var collectionTopSplitConstraint: NSLayoutConstraint!
+    private var collectionLeadingCompactConstraint: NSLayoutConstraint!
+    private var collectionLeadingSplitConstraint: NSLayoutConstraint!
     private var collectionView: UICollectionView!
     private let emptyStateView = LibraryEmptyStateView()
 
@@ -126,41 +135,177 @@ final class LibraryViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         refreshSelectedTab()
+        refreshComicCacheBadge()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateLibrarySplitLayout()
+    }
+
+    override var canBecomeFirstResponder: Bool {
+        traitCollection.userInterfaceIdiom == .pad
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard traitCollection.userInterfaceIdiom == .pad else { return nil }
+        let cmds: [UIKeyCommand] = [
+            UIKeyCommand(title: "继续观看", action: #selector(handleKeyTab1), input: "1", modifierFlags: []),
+            UIKeyCommand(title: "收藏追剧", action: #selector(handleKeyTab2), input: "2", modifierFlags: []),
+            UIKeyCommand(title: "书架订阅", action: #selector(handleKeyTab3), input: "3", modifierFlags: []),
+            UIKeyCommand(title: "影视源", action: #selector(handleKeyTab4), input: "4", modifierFlags: []),
+            UIKeyCommand(title: "离线下载", action: #selector(handleKeyTab5), input: "5", modifierFlags: []),
+            UIKeyCommand(title: "搜索片库", action: #selector(handleKeyFocusLibrarySearch), input: "f", modifierFlags: .command),
+            UIKeyCommand(title: "刷新片库", action: #selector(handlePullToRefresh), input: "r", modifierFlags: .command),
+        ]
+        cmds.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return cmds
+    }
+
+    @objc private func handleKeyTab1() { selectLibraryTab(.history) }
+    @objc private func handleKeyTab2() { selectLibraryTab(.collections) }
+    @objc private func handleKeyTab3() { selectLibraryTab(.bookshelf) }
+    @objc private func handleKeyTab4() { selectLibraryTab(.sources) }
+    @objc private func handleKeyTab5() { selectLibraryTab(.downloads) }
+    @objc private func handleKeyFocusLibrarySearch() {
+        searchController.isActive = true
+        searchController.searchBar.becomeFirstResponder()
+    }
+
+    private func selectLibraryTab(_ tab: LibraryTab) {
+        selectedTab = tab
+        segmentControl.selectedSegmentIndex = tab.rawValue
+        refreshPadSidebarButtons()
+        updateNavBarItems()
+        rebuildSections()
+        refreshSelectedTab()
+    }
+
+    private func refreshComicCacheBadge() {
+        Task { [weak self] in
+            let stats = await ComicOfflineStore.shared.stats()
+            guard let self else { return }
+            if stats.bytes > 0 {
+                let size = ByteCountFormatter.string(fromByteCount: Int64(stats.bytes), countStyle: .file)
+                self.padComicCacheBadge.text = "离线漫画：\(stats.chapters) 话 · \(size)"
+            } else {
+                self.padComicCacheBadge.text = "离线漫画：暂无缓存"
+            }
+        }
     }
 
     // MARK: - Header & Collection View
 
     private func setupSegmentHeader() {
-        segmentContainer.backgroundColor = Theme.canvas
+        segmentContainer.backgroundColor = .clear
         segmentContainer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(segmentContainer)
+
+        segmentGlass.translatesAutoresizingMaskIntoConstraints = false
+        segmentContainer.addSubview(segmentGlass)
 
         segmentControl.selectedSegmentIndex = selectedTab.rawValue
         segmentControl.addTarget(self, action: #selector(handleSegmentChanged), for: .valueChanged)
         segmentControl.translatesAutoresizingMaskIntoConstraints = false
-        segmentContainer.addSubview(segmentControl)
+        segmentGlass.contentView.addSubview(segmentControl)
 
-        segmentHairline.backgroundColor = Theme.hairline
+        segmentHairline.backgroundColor = .clear
         segmentHairline.translatesAutoresizingMaskIntoConstraints = false
         segmentContainer.addSubview(segmentHairline)
 
-        let scale = max(traitCollection.displayScale, 2.0)
+        padSidebarGlass.isHidden = true
+        padSidebarGlass.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(padSidebarGlass)
+
+        padSidebarStack.axis = .vertical
+        padSidebarStack.spacing = 6
+        padSidebarStack.translatesAutoresizingMaskIntoConstraints = false
+        padSidebarGlass.contentView.addSubview(padSidebarStack)
+
+        let icons: [LibraryTab: String] = [
+            .history: "clock.arrow.circlepath",
+            .collections: "star.fill",
+            .bookshelf: "books.vertical.fill",
+            .sources: "externaldrive.connected.to.line.below",
+            .downloads: "arrow.down.circle.fill",
+        ]
+        for tab in LibraryTab.allCases {
+            var cfg = UIButton.Configuration.plain()
+            cfg.image = UIImage(systemName: icons[tab] ?? "folder", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
+            cfg.imagePadding = 10
+            cfg.title = tab.title
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+            cfg.cornerStyle = .medium
+            let btn = UIButton(configuration: cfg)
+            btn.contentHorizontalAlignment = .leading
+            btn.tag = tab.rawValue
+            btn.addTarget(self, action: #selector(didTapPadSidebarTab(_:)), for: .touchUpInside)
+            btn.enablePadPointerInteraction(style: .highlight)
+            padSidebarButtons[tab] = btn
+            padSidebarStack.addArrangedSubview(btn)
+        }
+
+        padComicCacheBadge.font = Theme.Font.tabularMeta(size: 11.5, weight: .medium)
+        padComicCacheBadge.textColor = Theme.textSecondary
+        padComicCacheBadge.numberOfLines = 2
+        padComicCacheBadge.text = "离线漫画：暂无缓存"
+        padSidebarStack.setCustomSpacing(14, after: padSidebarButtons[.downloads]!)
+        padSidebarStack.addArrangedSubview(padComicCacheBadge)
+        refreshPadSidebarButtons()
 
         NSLayoutConstraint.activate([
-            segmentContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            segmentContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            segmentContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            segmentContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            segmentContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Theme.Space.lg),
+            segmentContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Theme.Space.lg),
 
-            segmentControl.topAnchor.constraint(equalTo: segmentContainer.topAnchor, constant: Theme.Space.sm),
-            segmentControl.leadingAnchor.constraint(equalTo: segmentContainer.leadingAnchor, constant: Theme.Space.lg),
-            segmentControl.trailingAnchor.constraint(equalTo: segmentContainer.trailingAnchor, constant: -Theme.Space.lg),
-            segmentControl.bottomAnchor.constraint(equalTo: segmentContainer.bottomAnchor, constant: -Theme.Space.md),
+            segmentGlass.topAnchor.constraint(equalTo: segmentContainer.topAnchor),
+            segmentGlass.leadingAnchor.constraint(equalTo: segmentContainer.leadingAnchor),
+            segmentGlass.trailingAnchor.constraint(equalTo: segmentContainer.trailingAnchor),
+            segmentGlass.bottomAnchor.constraint(equalTo: segmentContainer.bottomAnchor),
 
-            segmentHairline.leadingAnchor.constraint(equalTo: segmentContainer.leadingAnchor),
-            segmentHairline.trailingAnchor.constraint(equalTo: segmentContainer.trailingAnchor),
-            segmentHairline.bottomAnchor.constraint(equalTo: segmentContainer.bottomAnchor),
-            segmentHairline.heightAnchor.constraint(equalToConstant: 1.0 / scale),
+            segmentControl.topAnchor.constraint(equalTo: segmentGlass.contentView.topAnchor, constant: 6),
+            segmentControl.leadingAnchor.constraint(equalTo: segmentGlass.contentView.leadingAnchor, constant: 6),
+            segmentControl.trailingAnchor.constraint(equalTo: segmentGlass.contentView.trailingAnchor, constant: -6),
+            segmentControl.bottomAnchor.constraint(equalTo: segmentGlass.contentView.bottomAnchor, constant: -6),
+
+            padSidebarGlass.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            padSidebarGlass.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            padSidebarGlass.widthAnchor.constraint(equalToConstant: 196),
+            padSidebarGlass.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+
+            padSidebarStack.topAnchor.constraint(equalTo: padSidebarGlass.contentView.topAnchor, constant: 12),
+            padSidebarStack.leadingAnchor.constraint(equalTo: padSidebarGlass.contentView.leadingAnchor, constant: 8),
+            padSidebarStack.trailingAnchor.constraint(equalTo: padSidebarGlass.contentView.trailingAnchor, constant: -8),
+            padSidebarStack.bottomAnchor.constraint(equalTo: padSidebarGlass.contentView.bottomAnchor, constant: -12),
         ])
+    }
+
+    private func updateLibrarySplitLayout() {
+        let useSplit = traitCollection.userInterfaceIdiom == .pad && view.bounds.width >= 760
+        guard padSidebarGlass.isHidden == useSplit else { return }
+        padSidebarGlass.isHidden = !useSplit
+        segmentContainer.isHidden = useSplit
+        collectionTopCompactConstraint.isActive = !useSplit
+        collectionTopSplitConstraint.isActive = useSplit
+        collectionLeadingCompactConstraint.isActive = !useSplit
+        collectionLeadingSplitConstraint.isActive = useSplit
+    }
+
+    private func refreshPadSidebarButtons() {
+        let accent = Theme.accent(for: store.activeMode)
+        for (tab, btn) in padSidebarButtons {
+            var cfg = btn.configuration
+            let selected = tab == selectedTab
+            cfg?.baseForegroundColor = selected ? accent : Theme.textPrimary
+            cfg?.background.backgroundColor = selected ? accent.withAlphaComponent(0.14) : .clear
+            btn.configuration = cfg
+        }
+    }
+
+    @objc private func didTapPadSidebarTab(_ sender: UIButton) {
+        guard let tab = LibraryTab(rawValue: sender.tag) else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        selectLibraryTab(tab)
     }
 
     private func setupCollectionView() {
@@ -200,9 +345,16 @@ final class LibraryViewController: UIViewController {
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(collectionView)
 
+        collectionTopCompactConstraint = collectionView.topAnchor.constraint(equalTo: segmentContainer.bottomAnchor, constant: 6)
+        collectionTopSplitConstraint = collectionView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
+        collectionLeadingCompactConstraint = collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor)
+        collectionLeadingSplitConstraint = collectionView.leadingAnchor.constraint(equalTo: padSidebarGlass.trailingAnchor, constant: 8)
+        collectionTopSplitConstraint.isActive = false
+        collectionLeadingSplitConstraint.isActive = false
+
         NSLayoutConstraint.activate([
-            collectionView.topAnchor.constraint(equalTo: segmentContainer.bottomAnchor),
-            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionTopCompactConstraint,
+            collectionLeadingCompactConstraint,
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])

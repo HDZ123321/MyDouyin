@@ -8,6 +8,39 @@ enum ImagePipelineError: Error, Equatable {
     case undecodable
 }
 
+/// Configurable on-disk image cache ceiling for iPhone/iPad high-res covers and comic pages.
+enum ImageDiskCacheLimitOption: Int, CaseIterable, Sendable {
+    case mb200 = 200
+    case mb500 = 500
+    case gb1 = 1024
+    case gb2 = 2048
+
+    static let defaultsKey = "MyDouyin.local.imageDiskCacheLimitMB"
+
+    var bytes: Int { rawValue << 20 }
+
+    var label: String {
+        switch self {
+        case .mb200: return "200 MB（标准）"
+        case .mb500: return "500 MB（推荐）"
+        case .gb1: return "1 GB（追漫推荐）"
+        case .gb2: return "2 GB（大屏高清）"
+        }
+    }
+
+    var shortLabel: String {
+        rawValue >= 1024 ? "\(rawValue / 1024) GB" : "\(rawValue) MB"
+    }
+
+    static func persisted(defaults: UserDefaults = .standard) -> ImageDiskCacheLimitOption {
+        let raw = defaults.integer(forKey: defaultsKey)
+        if let option = ImageDiskCacheLimitOption(rawValue: raw) {
+            return option
+        }
+        return .mb500
+    }
+}
+
 /// Decoded images by cache key. NSCache is thread-safe (Apple's NSCache docs), which
 /// lets cells read it synchronously from the main thread while the pipeline fills it.
 private final class ImageMemoryCache: @unchecked Sendable {
@@ -48,23 +81,61 @@ actor ImagePipeline {
     private let remoteSession: URLSession
     private let memory = ImageMemoryCache(costLimit: 64 << 20)
     private let diskDirectory: URL
-    private let diskLimitBytes: Int
+    private var diskLimitBytes: Int
     private var diskBytes: Int?
     private var inFlight: [String: Task<UIImage, any Error>] = [:]
     private var activeCallers: [String: Int] = [:]
     private var prefetchKeys: Set<String> = []
+    private var memoryWarningObserver: NSObjectProtocol?
 
     init(
         diskDirectory: URL? = nil,
-        diskLimitBytes: Int = 200 << 20,
+        diskLimitBytes: Int? = nil,
         configuration: URLSessionConfiguration = .default
     ) {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         self.diskDirectory = diskDirectory ?? caches.appendingPathComponent("ImageCache", isDirectory: true)
-        self.diskLimitBytes = diskLimitBytes
+        self.diskLimitBytes = diskLimitBytes ?? ImageDiskCacheLimitOption.persisted().bytes
         remoteSession = URLSession(configuration: configuration)
         let loopbackCopy = (configuration.copy() as? URLSessionConfiguration) ?? .default
         loopbackSession = URLSession(configuration: CoreClient.loopbackConfiguration(loopbackCopy))
+        let mem = self.memory
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            mem.removeAll()
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+    }
+
+    func currentDiskLimitBytes() -> Int {
+        diskLimitBytes
+    }
+
+    func setDiskLimitOption(_ option: ImageDiskCacheLimitOption, defaults: UserDefaults = .standard) {
+        defaults.set(option.rawValue, forKey: ImageDiskCacheLimitOption.defaultsKey)
+        diskLimitBytes = option.bytes
+        let total = diskBytes ?? measureDisk()
+        diskBytes = total
+        if total > diskLimitBytes {
+            trimDisk()
+        }
+    }
+
+    /// Drops decoded in-memory bitmaps while preserving on-disk cache.
+    func trimMemoryForPressure() {
+        for key in prefetchKeys where (activeCallers[key] ?? 0) == 0 {
+            inFlight.removeValue(forKey: key)?.cancel()
+        }
+        prefetchKeys.removeAll()
+        memory.removeAll()
     }
 
     /// The running core, whose image URLs get its bearer token.

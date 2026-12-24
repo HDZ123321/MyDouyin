@@ -456,9 +456,23 @@ final class TweetDetailViewController: UIViewController {
     // MARK: - Bottom Reply Bar & Composer
 
     private func buildBottomBar() {
-        bottomBar.backgroundColor = XTimelinePalette.canvas
+        bottomBar.backgroundColor = .clear
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomBar)
+        let glassBackdrop = LiquidGlassSurfaceView(variant: .tintedChrome, cornerRadius: 0, isCapsule: false, interactive: false)
+        glassBackdrop.showsShadow = false
+        glassBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        bottomBar.addSubview(glassBackdrop)
+        NSLayoutConstraint.activate([
+            glassBackdrop.topAnchor.constraint(equalTo: bottomBar.topAnchor),
+            glassBackdrop.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor),
+            glassBackdrop.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor),
+            glassBackdrop.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor),
+        ])
+        view.installPadMediaDrag { [weak self] in
+            guard let self else { return (nil, nil) }
+            return ("\(self.initialCard.title) · \(self.initialCard.author)", nil)
+        }
 
         let topLine = UIView()
         topLine.backgroundColor = XTimelinePalette.hairline

@@ -1,4 +1,26 @@
+import ObjectiveC
 import UIKit
+
+@MainActor
+private enum MediaCardPadEnhancer {
+    static var installedKey: UInt8 = 0
+    static var payloadKey: UInt8 = 0
+
+    static func attach(to cell: UICollectionViewCell, card: MediaCard) {
+        let dragText = "\(card.title)\(card.author.isEmpty ? "" : " · \(card.author)")"
+        objc_setAssociatedObject(cell, &payloadKey, dragText as NSString, .OBJC_ASSOCIATION_COPY_NONATOMIC)
+        guard objc_getAssociatedObject(cell, &installedKey) == nil else { return }
+        objc_setAssociatedObject(cell, &installedKey, NSNumber(value: true), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        cell.enablePadPointerInteraction(style: .lift)
+        cell.installPadMediaDrag { [weak cell] in
+            guard let cell,
+                  let text = objc_getAssociatedObject(cell, &payloadKey) as? String else {
+                return (nil, nil)
+            }
+            return (text, nil)
+        }
+    }
+}
 
 // MARK: - Internal Helpers
 
@@ -386,6 +408,7 @@ final class ShortVideoCardCell: UICollectionViewCell {
     }
 
     func configure(with card: MediaCard, coverRatio: CGFloat = 3.0 / 4.0) {
+        MediaCardPadEnhancer.attach(to: self, card: card)
         setCoverRatio(coverRatio)
         let accent = Theme.accent(for: card.source)
         artworkView.configure(
@@ -481,6 +504,7 @@ final class DramaPosterCardCell: UICollectionViewCell {
     }
 
     func configure(with card: MediaCard, aspectOverride: MediaAspect? = nil) {
+        MediaCardPadEnhancer.attach(to: self, card: card)
         let aspect = aspectOverride ?? card.aspect
         let multiplier: CGFloat
         switch aspect {
@@ -719,6 +743,7 @@ final class LandscapeVideoCardCell: UICollectionViewCell {
     }
 
     func configure(with card: MediaCard, showModeBadge: Bool = false) {
+        MediaCardPadEnhancer.attach(to: self, card: card)
         let accent = Theme.accent(for: card.source)
         artworkView.configure(
             mood: card.artworkMood,
@@ -2201,6 +2226,7 @@ final class RankedPosterCardCell: UICollectionViewCell {
     }
 
     func configure(with card: MediaCard, rank: Int) {
+        MediaCardPadEnhancer.attach(to: self, card: card)
         currentRank = max(1, rank)
         applyRankTypography()
 
@@ -2580,6 +2606,7 @@ final class ZhihuFeedCardCell: UICollectionViewCell {
     }
 
     func configure(with card: MediaCard, hotRank: Int? = nil, onTapAuthor: (() -> Void)? = nil) {
+        MediaCardPadEnhancer.attach(to: self, card: card)
         self.onTapAuthor = onTapAuthor
         let model = ZhihuFeedCardModel(card: card, hotRank: hotRank)
 

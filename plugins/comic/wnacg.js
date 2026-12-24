@@ -20,6 +20,14 @@ class WnacgSource extends ComicSource {
   description = "紳士漫畫 (wnacg.com) 漫源：支援最新更新、熱度排行、全分類、搜尋排序、標籤跳轉、單本與合集多話閱讀。";
 
   baseUrl = "https://www.wnacg.com";
+  mirrorOrigins = [
+    "https://www.wnacg.com",
+    "https://www.wnacg.ru",
+    "https://www.wnacg.org",
+    "https://www.wnacg01.cc",
+    "https://www.wnacg02.cc",
+  ];
+  _activeOrigin = "";
 
   settings = {
     domain: {
@@ -76,6 +84,9 @@ class WnacgSource extends ComicSource {
   }
 
   getBaseUrl() {
+    if (this._activeOrigin) {
+      return this._activeOrigin;
+    }
     const selected = String(this.loadSetting("domain") || "").trim();
     const custom = this.normalizeOrigin(this.loadSetting("customDomain"));
     if (selected === "custom" && custom) {
@@ -88,6 +99,20 @@ class WnacgSource extends ComicSource {
       return this.normalizeOrigin(selected) || this.baseUrl;
     }
     return this.baseUrl;
+  }
+
+  getCandidateOrigins() {
+    const primary = this.getBaseUrl();
+    const out = [primary];
+    const selected = String(this.loadSetting("domain") || "").trim();
+    if (selected === "custom") {
+      return out;
+    }
+    for (let i = 0; i < this.mirrorOrigins.length; i++) {
+      const m = this.mirrorOrigins[i];
+      if (out.indexOf(m) < 0) out.push(m);
+    }
+    return out;
   }
 
   buildHeaders(referer) {
@@ -185,14 +210,33 @@ class WnacgSource extends ComicSource {
   }
 
   async fetchHtml(url, referer) {
-    const res = await Network.get(url, this.buildHeaders(referer));
-    if (res.status === 403 || res.status === 503) {
-      throw new Error("HTTP " + res.status + "：站點可能觸發風控/盾，請在漫源設定中切換鏡像網域或使用「網頁登入」過盾。");
+    const primaryOrigin = this.getBaseUrl();
+    const candidates = url.indexOf(primaryOrigin) === 0 ? this.getCandidateOrigins() : [primaryOrigin];
+    let lastError = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const origin = candidates[i];
+      const targetUrl = origin === primaryOrigin ? url : origin + url.slice(primaryOrigin.length);
+      const targetRef = referer && referer.indexOf(primaryOrigin) === 0
+        ? origin + referer.slice(primaryOrigin.length)
+        : (origin + "/");
+      try {
+        const res = await Network.get(targetUrl, this.buildHeaders(targetRef));
+        if (res.status >= 200 && res.status < 300) {
+          if (origin !== primaryOrigin) {
+            this._activeOrigin = origin;
+          }
+          return String(res.body || "");
+        }
+        if (res.status === 403 || res.status === 503) {
+          lastError = new Error("HTTP " + res.status + "：站點可能觸發風控/盾，請在漫源設定中切換鏡像網域或使用「網頁登入」過盾。");
+          continue;
+        }
+        lastError = new Error("請求失敗 HTTP " + res.status + " (" + targetUrl + ")");
+      } catch (err) {
+        lastError = err;
+      }
     }
-    if (res.status < 200 || res.status >= 300) {
-      throw new Error("請求失敗 HTTP " + res.status + " (" + url + ")");
-    }
-    return String(res.body || "");
+    throw lastError || new Error("請求失敗 (" + url + ")");
   }
 
   parseListItem(el, origin) {

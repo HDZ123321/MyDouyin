@@ -21,6 +21,13 @@ class MeimanBaoziSource extends ComicSource {
   baseUrl = "https://www.twmanga.com";
   coverHost = "https://static-tw.baozimh.com";
   chapterHost = "https://www.twbzmg.com";
+  mirrorOrigins = [
+    "https://www.twmanga.com",
+    "https://cn.czmanga.com",
+    "https://www.czmanga.com",
+    "https://www.baozimh.com",
+  ];
+  _activeOrigin = "";
 
   settings = {
     domain: {
@@ -85,6 +92,9 @@ class MeimanBaoziSource extends ComicSource {
   }
 
   getBaseUrl() {
+    if (this._activeOrigin) {
+      return this._activeOrigin;
+    }
     const selected = String(this.loadSetting("domain") || "").trim();
     const custom = this.normalizeOrigin(this.loadSetting("customDomain"));
     if (selected === "custom" && custom) {
@@ -97,6 +107,18 @@ class MeimanBaoziSource extends ComicSource {
       return this.normalizeOrigin(selected) || this.baseUrl;
     }
     return this.baseUrl;
+  }
+
+  getCandidateOrigins() {
+    const primary = this.getBaseUrl();
+    const out = [primary];
+    const selected = String(this.loadSetting("domain") || "").trim();
+    if (selected === "custom") return out;
+    for (let i = 0; i < this.mirrorOrigins.length; i++) {
+      const m = this.mirrorOrigins[i];
+      if (out.indexOf(m) < 0) out.push(m);
+    }
+    return out;
   }
 
   getLanguage() {
@@ -225,17 +247,33 @@ class MeimanBaoziSource extends ComicSource {
 
   async loadUSComicList(typeSlug, stateSlug, filterSlug, page) {
     const p = Math.max(1, parseInt(page, 10) || 1);
-    const origin = this.getBaseUrl();
-    const url = this.buildListApiUrl(typeSlug, stateSlug, filterSlug, p, 36);
-    const res = await Network.get(url, this.buildHeaders(origin + "/classify"));
-    if (res.status !== 200) {
-      throw "加载美漫列表失败：HTTP " + res.status;
+    const primaryOrigin = this.getBaseUrl();
+    const candidates = this.getCandidateOrigins();
+    let lastErr = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const origin = candidates[i];
+      const baseUrl = this.buildListApiUrl(typeSlug, stateSlug, filterSlug, p, 36);
+      const url = origin === primaryOrigin
+        ? baseUrl
+        : origin + baseUrl.slice(primaryOrigin.length).replace(encodeURIComponent(primaryOrigin), encodeURIComponent(origin));
+      try {
+        const res = await Network.get(url, this.buildHeaders(origin + "/classify"));
+        if (res.status >= 200 && res.status < 300) {
+          if (origin !== primaryOrigin) {
+            this._activeOrigin = origin;
+          }
+          const parsed = this.parseApiItems(res.body);
+          return {
+            comics: parsed.comics,
+            maxPage: parsed.hasMore ? p + 1 : p,
+          };
+        }
+        lastErr = "加载美漫列表失败：HTTP " + res.status;
+      } catch (err) {
+        lastErr = err;
+      }
     }
-    const parsed = this.parseApiItems(res.body);
-    return {
-      comics: parsed.comics,
-      maxPage: parsed.hasMore ? p + 1 : p,
-    };
+    throw lastErr || "加载美漫列表失败";
   }
 
   parseSearchCards(html) {

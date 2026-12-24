@@ -1,4 +1,7 @@
+import ObjectiveC
+import Photos
 import UIKit
+import UniformTypeIdentifiers
 
 /// Signature MyDouyin navigation bar pill showing the active mode's official porcelain icon,
 /// name, accent status dot, and disclosure chevron on a StyleKit Liquid Glass capsule.
@@ -248,34 +251,63 @@ final class FilterChipCell: UICollectionViewCell {
 }
 
 /// Crisp floating Liquid Glass toast notification banner anchored near the bottom.
+/// On iPad regular layouts, constrains horizontally inside the main content area (<= 520pt)
+/// so long messages never cut across the floating glass sidebar. Error toasts stay longer
+/// and can be tapped to copy the full diagnostic text.
 @MainActor
 final class ToastPresenter {
+    private static let errorHints = ["失败", "错误", "拒绝", "超时", "异常", "error", "blocked", "timeout", "failed"]
+
     static func show(_ message: String, in viewController: UIViewController?) {
         guard let window = viewController?.view.window else { return }
-        let pill = LiquidGlassSurfaceView(variant: .transientSheet, isCapsule: true, interactive: false)
+        let lower = message.lowercased()
+        let isErrorLike = errorHints.contains { lower.contains($0) } || message.count > 44
+
+        let pill = LiquidGlassSurfaceView(variant: .transientSheet, isCapsule: !isErrorLike, interactive: isErrorLike)
+        if isErrorLike {
+            pill.fixedCornerRadius = 18
+        }
         pill.translatesAutoresizingMaskIntoConstraints = false
         pill.alpha = 0
         pill.transform = CGAffineTransform(translationX: 0, y: 14).scaledBy(x: 0.96, y: 0.96)
+        pill.isUserInteractionEnabled = isErrorLike
 
         let label = UILabel()
-        label.text = message
+        label.text = isErrorLike ? "\(message)\n轻点复制详情" : message
         label.font = .systemFont(ofSize: 13.5, weight: .medium)
         label.textColor = Theme.textPrimary
-        label.numberOfLines = 2
+        label.numberOfLines = isErrorLike ? 4 : 2
         label.textAlignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
         pill.contentView.addSubview(label)
 
+        if isErrorLike {
+            let tap = ToastCopyTapGesture(message: message)
+            pill.addGestureRecognizer(tap)
+        }
+
         window.addSubview(pill)
+
+        // Anchor to main content area on iPad so toasts stay centered beside the sidebar.
+        let contentFrame: CGRect = {
+            if let shell = window.rootViewController as? MainShellController,
+               let rect = shell.toastContentFrame(in: window) {
+                return rect
+            }
+            return window.bounds
+        }()
+        let centerOffsetX = contentFrame.midX - window.bounds.midX
+        let maxPillWidth = min(max(contentFrame.width - 48, 220), 520)
+
         NSLayoutConstraint.activate([
             label.topAnchor.constraint(equalTo: pill.contentView.topAnchor, constant: 11),
             label.bottomAnchor.constraint(equalTo: pill.contentView.bottomAnchor, constant: -11),
             label.leadingAnchor.constraint(equalTo: pill.contentView.leadingAnchor, constant: 18),
             label.trailingAnchor.constraint(equalTo: pill.contentView.trailingAnchor, constant: -18),
 
-            pill.centerXAnchor.constraint(equalTo: window.centerXAnchor),
+            pill.centerXAnchor.constraint(equalTo: window.centerXAnchor, constant: centerOffsetX),
             pill.bottomAnchor.constraint(equalTo: window.safeAreaLayoutGuide.bottomAnchor, constant: -76),
-            pill.widthAnchor.constraint(lessThanOrEqualTo: window.widthAnchor, constant: -48),
+            pill.widthAnchor.constraint(lessThanOrEqualToConstant: maxPillWidth),
         ])
 
         let enterDuration = UIAccessibility.isReduceMotionEnabled ? 0.14 : Theme.LiquidGlass.Motion.releaseDuration
@@ -294,13 +326,106 @@ final class ToastPresenter {
                 pill.transform = .identity
             }
         }
-        UIView.animate(withDuration: 0.22, delay: 1.85, options: [.curveEaseIn]) {
+        let holdDelay: TimeInterval = isErrorLike ? 3.8 : 1.85
+        UIView.animate(withDuration: 0.22, delay: holdDelay, options: [.curveEaseIn, .allowUserInteraction]) {
             pill.alpha = 0
             if !UIAccessibility.isReduceMotionEnabled {
                 pill.transform = CGAffineTransform(translationX: 0, y: 8).scaledBy(x: 0.98, y: 0.98)
             }
         } completion: { _ in
             pill.removeFromSuperview()
+        }
+    }
+}
+
+@MainActor
+private final class ToastCopyTapGesture: UITapGestureRecognizer {
+    private let copyPayload: String
+
+    init(message: String) {
+        self.copyPayload = message
+        super.init(target: nil, action: nil)
+        addTarget(self, action: #selector(handleCopy))
+    }
+
+    @objc private func handleCopy() {
+        UIPasteboard.general.string = copyPayload
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+}
+
+// MARK: - Unified Photo / Video Album Saver
+
+@MainActor
+enum MediaAlbumSaver {
+    static func saveImage(_ image: UIImage, from presenter: UIViewController?) {
+        Task {
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                ToastPresenter.show("请在系统设置中允许 MyDouyin 访问相册", in: presenter)
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                ToastPresenter.show("已保存高清原图到相册", in: presenter)
+            } catch {
+                ToastPresenter.show("保存图片失败：\(error.localizedDescription)", in: presenter)
+            }
+        }
+    }
+
+    static func saveImage(from url: URL, from presenter: UIViewController?) {
+        Task {
+            do {
+                let image = try await ImagePipeline.shared.image(for: url)
+                saveImage(image, from: presenter)
+            } catch {
+                ToastPresenter.show("加载原图失败：\(error.localizedDescription)", in: presenter)
+            }
+        }
+    }
+
+    static func saveVideo(from remoteURL: URL, headers: [String: String] = [:], from presenter: UIViewController?) {
+        ToastPresenter.show("正在下载原画视频到相册…", in: presenter)
+        Task {
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                ToastPresenter.show("请在系统设置中允许 MyDouyin 访问相册", in: presenter)
+                return
+            }
+            do {
+                let localURL: URL
+                var shouldCleanup = false
+                if remoteURL.isFileURL {
+                    localURL = remoteURL
+                } else {
+                    var req = URLRequest(url: remoteURL)
+                    for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                    let (tmpURL, response) = try await URLSession.shared.download(for: req)
+                    if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                        throw ImagePipelineError.badStatus(http.statusCode)
+                    }
+                    let dst = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("mydouyin-save-\(UUID().uuidString).mp4")
+                    try? FileManager.default.removeItem(at: dst)
+                    try FileManager.default.moveItem(at: tmpURL, to: dst)
+                    localURL = dst
+                    shouldCleanup = true
+                }
+                defer {
+                    if shouldCleanup { try? FileManager.default.removeItem(at: localURL) }
+                }
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: localURL)
+                }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                ToastPresenter.show("已保存原画视频到相册", in: presenter)
+            } catch {
+                ToastPresenter.show("保存视频失败：\(error.localizedDescription)", in: presenter)
+            }
         }
     }
 }
@@ -792,5 +917,41 @@ extension UIView {
                 self.transform = .identity
             }
         }
+    }
+
+    /// Installs iPadOS Drag & Drop on any media card or image view so users can drag titles,
+    /// links, or images directly into Split View apps (Notes, Messages, Safari).
+    @MainActor
+    func installPadMediaDrag(provider: @escaping @MainActor () -> (text: String?, image: UIImage?)) {
+        let helper = PadMediaDragDelegate(provider: provider)
+        objc_setAssociatedObject(self, &PadMediaDragDelegate.associatedKey, helper, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        let interaction = UIDragInteraction(delegate: helper)
+        interaction.isEnabled = true
+        addInteraction(interaction)
+    }
+}
+
+@MainActor
+private final class PadMediaDragDelegate: NSObject, UIDragInteractionDelegate {
+    static var associatedKey: UInt8 = 0
+    private let provider: @MainActor () -> (text: String?, image: UIImage?)
+
+    init(provider: @escaping @MainActor () -> (text: String?, image: UIImage?)) {
+        self.provider = provider
+        super.init()
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
+        let payload = provider()
+        var items: [UIDragItem] = []
+        if let image = payload.image {
+            let item = UIDragItem(itemProvider: NSItemProvider(object: image))
+            items.append(item)
+        }
+        if let text = payload.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            let item = UIDragItem(itemProvider: NSItemProvider(object: text as NSString))
+            items.append(item)
+        }
+        return items
     }
 }

@@ -1147,7 +1147,7 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
                 } else {
                     let sections = try await self.store.media().search(query: query, mode: mode, cursor: "")
                     guard !Task.isCancelled else { return }
-                    self.results = sections
+                    self.results = Self.splitMultiSourceComicSections(sections)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -1157,6 +1157,60 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
             self.rebuildSections()
         }
         rebuildSections()
+    }
+
+    /// Splits a multi-source comic search section into per-source sections so users can compare
+    /// hits across every enabled comic source (e.g. wnacg vs meiman_baozi) at a glance.
+    static func splitMultiSourceComicSections(_ sections: [SearchSectionData]) -> [SearchSectionData] {
+        var output: [SearchSectionData] = []
+        for section in sections {
+            guard section.source.capabilities.contains(.comicSources), section.items.count > 1 else {
+                output.append(section)
+                continue
+            }
+            var order: [String] = []
+            var grouped: [String: [MediaCard]] = [:]
+            for card in section.items {
+                let sourceKey = extractComicSourceKey(from: card)
+                if grouped[sourceKey] == nil {
+                    order.append(sourceKey)
+                }
+                grouped[sourceKey, default: []].append(card)
+            }
+            guard order.count > 1 else {
+                output.append(section)
+                continue
+            }
+            for (idx, srcKey) in order.enumerated() {
+                let items = grouped[srcKey] ?? []
+                let label = srcKey.isEmpty ? section.title : "\(section.title) · \(srcKey)"
+                output.append(SearchSectionData(
+                    id: "\(section.id)#\(srcKey)#\(idx)",
+                    source: section.source,
+                    title: label,
+                    items: items,
+                    errorMessage: "",
+                    errorCode: "",
+                    nextCursor: idx == 0 ? section.nextCursor : ""
+                ))
+            }
+        }
+        return output
+    }
+
+    private static func extractComicSourceKey(from card: MediaCard) -> String {
+        if let extraKey = card.extra["sourceKey"]?.stringValue, !extraKey.isEmpty {
+            return extraKey
+        }
+        if let range = card.id.range(of: "::") {
+            let prefix = String(card.id[..<range.lowerBound])
+            if !prefix.isEmpty { return prefix }
+        }
+        if let colon = card.id.firstIndex(of: ":") {
+            let prefix = String(card.id[..<colon])
+            if !prefix.isEmpty && prefix.count <= 32 { return prefix }
+        }
+        return ""
     }
 
     /// The next page of one platform's results, in single-platform scope.

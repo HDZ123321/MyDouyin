@@ -5,6 +5,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var router: AppRouter?
     private var settingsObserver: NSObjectProtocol?
+    private var privacyBlurOverlay: UIVisualEffectView?
+    private var appLockOverlay: PrivacyLockOverlayView?
 
     func scene(
         _ scene: UIScene,
@@ -62,9 +64,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
 
         applyLaunchArgumentsIfPresent(store: store, router: router, shell: shell, window: window)
+        if let requestedModeRaw = connectionOptions.userActivities.first?.userInfo?["mode"] as? String {
+            let requestedMode = ModeID(rawValue: requestedModeRaw)
+            if store.isInstalled(requestedMode) {
+                store.selectMode(requestedMode)
+                shell.selectTab(.discover, triggerReselectAction: false)
+            }
+        }
         if let incomingURL = connectionOptions.urlContexts.first?.url {
             _ = router.handleIncomingURL(incomingURL)
         }
+        presentAppLockIfNeeded()
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
@@ -75,12 +85,84 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
+    func sceneWillResignActive(_ scene: UIScene) {
+        installBackgroundPrivacyShieldIfNeeded()
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        removeBackgroundPrivacyShield()
+        presentAppLockIfNeeded()
+        if !PrivacySecurityManager.shared.needsAppUnlock {
+            checkClipboardAndSync()
+        }
+    }
+
     func sceneDidEnterBackground(_ scene: UIScene) {
+        PrivacySecurityManager.shared.lockOnBackground()
+        installBackgroundPrivacyShieldIfNeeded()
         AppStore.shared.handleDidEnterBackground()
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
         AppStore.shared.handleWillEnterForeground()
+    }
+
+    private func installBackgroundPrivacyShieldIfNeeded() {
+        guard PrivacySecurityManager.shared.isBackgroundBlurEnabled || PrivacySecurityManager.shared.isAppLockEnabled,
+              let window,
+              privacyBlurOverlay == nil else { return }
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+        blur.frame = window.bounds
+        blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        window.addSubview(blur)
+        privacyBlurOverlay = blur
+    }
+
+    private func removeBackgroundPrivacyShield() {
+        privacyBlurOverlay?.removeFromSuperview()
+        privacyBlurOverlay = nil
+    }
+
+    private func presentAppLockIfNeeded() {
+        guard PrivacySecurityManager.shared.needsAppUnlock, let window else {
+            appLockOverlay?.removeFromSuperview()
+            appLockOverlay = nil
+            return
+        }
+        guard appLockOverlay == nil else { return }
+        let overlay = PrivacyLockOverlayView { [weak self] in
+            Task { @MainActor in
+                await self?.performAppUnlock()
+            }
+        }
+        overlay.frame = window.bounds
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        window.addSubview(overlay)
+        appLockOverlay = overlay
+        Task { @MainActor [weak self] in
+            await self?.performAppUnlock()
+        }
+    }
+
+    private func performAppUnlock() async {
+        let ok = await PrivacySecurityManager.shared.authenticate(reason: "验证身份以解锁 MyDouyin")
+        guard ok else { return }
+        UIView.animate(withDuration: 0.24, animations: {
+            self.appLockOverlay?.alpha = 0
+        }) { _ in
+            self.appLockOverlay?.removeFromSuperview()
+            self.appLockOverlay = nil
+            self.checkClipboardAndSync()
+        }
+    }
+
+    private func checkClipboardAndSync() {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        if let link = ClipboardLinkDetector.shared.detectPendingLink(),
+           let shell = window?.rootViewController as? MainShellController {
+            shell.showClipboardBanner(for: link)
+        }
+        AutoSyncCoordinator.shared.triggerIfDue(store: AppStore.shared, force: false)
     }
 
     /// Supports deterministic preview / screenshot launches (`-appearance light|dark -screen <name>`).
@@ -306,5 +388,80 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private static func firstCard(of mode: ModeID, store: AppStore) async -> MediaCard? {
         guard let feed = await firstFeed(of: mode, store: store) else { return nil }
         return feed.gridItems.first ?? feed.shelves.first?.items.first ?? feed.hero
+    }
+}
+
+@MainActor
+private final class PrivacyLockOverlayView: UIView {
+    private let onRetry: () -> Void
+
+    init(onRetry: @escaping () -> Void) {
+        self.onRetry = onRetry
+        super.init(frame: .zero)
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(blur)
+
+        let card = LiquidGlassSurfaceView(variant: .transientSheet, cornerRadius: 26, isCapsule: false, interactive: false)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(card)
+
+        let icon = UIImageView(image: UIImage(systemName: "lock.shield.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 38, weight: .semibold)))
+        icon.tintColor = Theme.LiquidGlass.focus
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        let title = UILabel()
+        title.text = "MyDouyin 已锁定"
+        title.font = .systemFont(ofSize: 19, weight: .bold)
+        title.textColor = Theme.textPrimary
+        title.textAlignment = .center
+
+        let subtitle = UILabel()
+        subtitle.text = "使用 \(PrivacySecurityManager.shared.biometricDisplayName) 解锁以继续使用"
+        subtitle.font = .systemFont(ofSize: 13.5, weight: .regular)
+        subtitle.textColor = Theme.textSecondary
+        subtitle.textAlignment = .center
+
+        let unlockButton = UIButton(type: .system)
+        var config = UIButton.Configuration.filled()
+        config.title = "立即解锁"
+        config.cornerStyle = .capsule
+        config.baseBackgroundColor = Theme.LiquidGlass.focus
+        config.baseForegroundColor = .white
+        config.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 24, bottom: 11, trailing: 24)
+        unlockButton.configuration = config
+        unlockButton.addTarget(self, action: #selector(didTapUnlock), for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [icon, title, subtitle, unlockButton])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 12
+        stack.setCustomSpacing(18, after: subtitle)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.contentView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            blur.topAnchor.constraint(equalTo: topAnchor),
+            blur.leadingAnchor.constraint(equalTo: leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: trailingAnchor),
+            blur.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            card.centerXAnchor.constraint(equalTo: centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: centerYAnchor),
+            card.widthAnchor.constraint(equalToConstant: 300),
+
+            stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 28),
+            stack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -24),
+            stack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -26),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func didTapUnlock() {
+        onRetry()
     }
 }
