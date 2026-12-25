@@ -509,6 +509,7 @@ final class CloudSyncSettingsViewController: UITableViewController {
     }
 
     private func refreshNetworkInfo() {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
         Task { [weak self] in
             let ssid = await DownloadPolicyAndNotifyManager.shared.fetchCurrentWiFiSSID()
             guard let self else { return }

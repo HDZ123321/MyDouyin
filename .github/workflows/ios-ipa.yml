@@ -11,6 +11,10 @@ on:
         description: "Run MyDouyinTests on iOS Simulator before packaging"
         type: boolean
         default: true
+      test_filter:
+        description: "Optional xcodebuild -only-testing filter (empty runs full suite)"
+        type: string
+        default: ""
       sign:
         description: "Sign the IPA with repository signing secrets when configured"
         type: boolean
@@ -64,16 +68,28 @@ jobs:
 
       - name: Run iOS unit tests (Simulator)
         if: ${{ inputs.run_tests }}
+        timeout-minutes: 20
         run: |
           SIM_ID="$(xcrun simctl list devices available iPhone --json | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next((x["udid"] for r in sorted(d, reverse=True) for x in d[r] if x.get("isAvailable") and "iPhone" in x.get("name","")), ""))')"
           test -n "$SIM_ID"
           echo "Using Simulator UDID: $SIM_ID"
-          xcodebuild test \
-            -project ios/MyDouyin.xcodeproj \
-            -scheme MyDouyin \
-            -destination "platform=iOS Simulator,id=${SIM_ID}" \
-            CODE_SIGNING_ALLOWED=NO \
+          xcrun simctl boot "$SIM_ID" 2>/dev/null || true
+          xcrun simctl bootstatus "$SIM_ID" -b
+          TEST_ARGS=(
+            test
+            -project ios/MyDouyin.xcodeproj
+            -scheme MyDouyin
+            -destination "platform=iOS Simulator,id=${SIM_ID}"
+            -test-timeouts-enabled YES
+            -default-test-execution-time-allowance 60
+            -maximum-test-execution-time-allowance 120
+            CODE_SIGNING_ALLOWED=NO
             CODE_SIGNING_REQUIRED=NO
+          )
+          if [[ -n "${{ inputs.test_filter }}" ]]; then
+            TEST_ARGS+=(-only-testing:"${{ inputs.test_filter }}")
+          fi
+          xcodebuild "${TEST_ARGS[@]}"
 
       - name: Prepare signing keychain (when secrets configured)
         id: sign_prep

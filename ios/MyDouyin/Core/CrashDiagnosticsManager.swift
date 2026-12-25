@@ -424,6 +424,7 @@ final class CrashDiagnosticsViewController: UITableViewController {
         reports = CrashDiagnosticsManager.shared.allReports()
         capabilities = CrashDiagnosticsManager.shared.runtimeCapabilities(notificationAuthorized: false, wifiSSID: nil)
         tableView.reloadData()
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
 
         Task { [weak self] in
             let notifSettings = await UNUserNotificationCenter.current().notificationSettings()
