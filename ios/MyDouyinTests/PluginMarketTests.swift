@@ -33,17 +33,20 @@ final class PluginMarketTests: XCTestCase {
         let client = try makeClient()
         MockURLProtocol.respond(200, try fixtureData("pluginMarketResponse"))
         _ = try await client.pluginMarket()
-        XCTAssertEqual(MockURLProtocol.last?.request.httpMethod, "GET")
-        XCTAssertEqual(MockURLProtocol.last?.request.url?.path, "/api/v1/plugins/market")
+        let marketReq = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/plugins/market").last)
+        XCTAssertEqual(marketReq.request.httpMethod, "GET")
+        XCTAssertEqual(marketReq.request.url?.path, "/api/v1/plugins/market")
 
         MockURLProtocol.respond(200, Data(#"{"ok":true}"#.utf8))
         try await client.installMarketPlugin(id: "dongpian")
-        XCTAssertEqual(MockURLProtocol.last?.request.httpMethod, "POST")
-        XCTAssertEqual(MockURLProtocol.last?.request.url?.path, "/api/v1/plugins/market/dongpian/install")
+        let installReq = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/plugins/market/dongpian/install").last)
+        XCTAssertEqual(installReq.request.httpMethod, "POST")
+        XCTAssertEqual(installReq.request.url?.path, "/api/v1/plugins/market/dongpian/install")
 
         try await client.removePlugin(id: "dongpian")
-        XCTAssertEqual(MockURLProtocol.last?.request.httpMethod, "DELETE")
-        XCTAssertEqual(MockURLProtocol.last?.request.url?.path, "/api/v1/plugins/dongpian")
+        let removeReq = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/plugins/dongpian").last)
+        XCTAssertEqual(removeReq.request.httpMethod, "DELETE")
+        XCTAssertEqual(removeReq.request.url?.path, "/api/v1/plugins/dongpian")
     }
 
     func testAISearchPostsPromptAndDecodesAnswerAndCards() async throws {
@@ -53,7 +56,7 @@ final class PluginMarketTests: XCTestCase {
         XCTAssertEqual(response.answer, "推荐《三体》")
         XCTAssertEqual(response.items.map(\.id), ["BV1xx411c7mD"])
 
-        let captured = try XCTUnwrap(MockURLProtocol.last)
+        let captured = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/modes/dongpian/ai_search").last)
         XCTAssertEqual(captured.request.httpMethod, "POST")
         XCTAssertEqual(captured.request.url?.path, "/api/v1/modes/dongpian/ai_search")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: captured.body) as? [String: Any])
