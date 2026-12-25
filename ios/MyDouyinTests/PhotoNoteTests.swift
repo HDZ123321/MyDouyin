@@ -253,6 +253,7 @@ final class PhotoNoteTests: XCTestCase {
             return out
         }
         let usual = try sizes()
+        page.view.layoutIfNeeded()
         let picture = try XCTUnwrap(view("note.gallery", in: page)).bounds.size
 
         XCTAssertTrue(xhs.hasSettingsPage)
