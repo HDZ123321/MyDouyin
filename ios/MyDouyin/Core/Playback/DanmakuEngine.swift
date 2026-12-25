@@ -51,6 +51,11 @@ enum DanmakuCustomBlocklistStore {
     static func clear(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: key)
     }
+
+    static func replaceAll(_ words: [String], defaults: UserDefaults = .standard) {
+        let cleaned = Array(NSOrderedSet(array: words.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })) as? [String] ?? []
+        defaults.set(cleaned, forKey: key)
+    }
 }
 
 /// Drops danmaku whose text contains a blocked word or regex pattern (merges core `danmakuBlock`

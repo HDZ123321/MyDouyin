@@ -22,6 +22,10 @@ VERSION=""
 SKIP_CORE=0
 OUT="$ROOT/build.noindex/ios-ipa"
 RELEASE_DIR=""
+SIGN_IDENTITY=""
+PROVISION_PATH=""
+BUNDLE_ID=""
+ENTITLEMENTS_PATH=""
 
 die() { printf 'build-ios-ipa: %s\n' "$*" >&2; exit 1; }
 
@@ -50,6 +54,26 @@ while [[ $# -gt 0 ]]; do
       RELEASE_DIR=$2; shift ;;
     --release-dir=*)
       RELEASE_DIR=${1#*=} ;;
+    --sign-identity)
+      [[ $# -ge 2 ]] || die "missing value for --sign-identity"
+      SIGN_IDENTITY=$2; shift ;;
+    --sign-identity=*)
+      SIGN_IDENTITY=${1#*=} ;;
+    --provision)
+      [[ $# -ge 2 ]] || die "missing value for --provision"
+      PROVISION_PATH=$2; shift ;;
+    --provision=*)
+      PROVISION_PATH=${1#*=} ;;
+    --bundle-id)
+      [[ $# -ge 2 ]] || die "missing value for --bundle-id"
+      BUNDLE_ID=$2; shift ;;
+    --bundle-id=*)
+      BUNDLE_ID=${1#*=} ;;
+    --entitlements)
+      [[ $# -ge 2 ]] || die "missing value for --entitlements"
+      ENTITLEMENTS_PATH=$2; shift ;;
+    --entitlements=*)
+      ENTITLEMENTS_PATH=${1#*=} ;;
     *)
       die "unknown option: $1" ;;
   esac
@@ -117,8 +141,111 @@ mkdir -p "$stage/Payload"
 ditto "$app" "$stage/Payload/MyDouyin.app"
 find "$stage/Payload" -name '.DS_Store' -delete
 
+staged_app="$stage/Payload/MyDouyin.app"
+IS_SIGNED=0
+if [[ -n $SIGN_IDENTITY || -n $PROVISION_PATH ]]; then
+  [[ -n $SIGN_IDENTITY ]] || die "--provision requires --sign-identity"
+  [[ -n $PROVISION_PATH && -f $PROVISION_PATH ]] || die "--sign-identity requires a valid --provision file"
+  command -v codesign >/dev/null 2>&1 || die "codesign not found"
+  command -v security >/dev/null 2>&1 || die "security not found"
+  command -v python3 >/dev/null 2>&1 || die "python3 not found"
+
+  decoded_prov="$work/profile.plist"
+  security cms -D -i "$PROVISION_PATH" > "$decoded_prov"
+
+  generated_ent="$work/entitlements.plist"
+  resolved_bundle_id=$(python3 - "$decoded_prov" "$BUNDLE_ID" "$generated_ent" <<'PY'
+import plistlib, sys
+
+prov_path, req_bundle_id, out_ent_path = sys.argv[1], sys.argv[2].strip(), sys.argv[3]
+with open(prov_path, "rb") as f:
+    prof = plistlib.load(f)
+
+ent = prof.get("Entitlements", {})
+app_id = ent.get("application-identifier", "")
+team_id = ent.get("com.apple.developer.team-identifier", "")
+if not team_id:
+    prefixes = prof.get("TeamIdentifier") or prof.get("ApplicationIdentifierPrefix") or []
+    if prefixes:
+        team_id = prefixes[0]
+
+prof_bundle = app_id[len(team_id) + 1:] if team_id and app_id.startswith(team_id + ".") else ""
+if req_bundle_id:
+    bundle_id = req_bundle_id
+elif prof_bundle and prof_bundle != "*":
+    bundle_id = prof_bundle
+else:
+    bundle_id = "dev.margbug.mydouyin.ios"
+
+# Assemble a clean, verified subset of capabilities granted by the profile.
+out = {
+    "application-identifier": f"{team_id}.{bundle_id}" if team_id else app_id,
+    "com.apple.developer.team-identifier": team_id,
+    "get-task-allow": bool(ent.get("get-task-allow", False)),
+}
+
+# Direct boolean/array/string capabilities supported by MyDouyin iOS/iPadOS.
+passthrough_keys = [
+    "com.apple.developer.kernel.increased-memory-limit",
+    "com.apple.developer.kernel.extended-virtual-addressing",
+    "com.apple.developer.coremedia.hls.low-latency",
+    "com.apple.security.application-groups",
+    "com.apple.developer.usernotifications.time-sensitive",
+    "aps-environment",
+    "com.apple.developer.siri",
+    "com.apple.developer.networking.wifi-info",
+    "com.apple.developer.user-fonts",
+]
+for k in passthrough_keys:
+    if k in ent:
+        v = ent[k]
+        if isinstance(v, list) and not v:
+            continue
+        out[k] = v
+
+if "com.apple.developer.ubiquity-kvstore-identifier" in ent and team_id:
+    kv = ent["com.apple.developer.ubiquity-kvstore-identifier"]
+    if isinstance(kv, str) and kv.endswith(".*"):
+        out["com.apple.developer.ubiquity-kvstore-identifier"] = f"{team_id}.{bundle_id}"
+    elif isinstance(kv, str) and kv:
+        out["com.apple.developer.ubiquity-kvstore-identifier"] = kv
+
+if "keychain-access-groups" in ent and team_id:
+    out["keychain-access-groups"] = [f"{team_id}.{bundle_id}"]
+
+with open(out_ent_path, "wb") as f:
+    plistlib.dump(out, f, fmt=plistlib.FMT_XML)
+
+print(bundle_id)
+PY
+  )
+  [[ -n $resolved_bundle_id ]] || die "failed to resolve bundle identifier from provisioning profile"
+  ent_to_use="${ENTITLEMENTS_PATH:-$generated_ent}"
+
+  echo "==> Signing MyDouyin.app (bundleId=$resolved_bundle_id)"
+  plutil -replace CFBundleIdentifier -string "$resolved_bundle_id" "$staged_app/Info.plist"
+  cp "$PROVISION_PATH" "$staged_app/embedded.mobileprovision"
+
+  # Sign any embedded frameworks or dylibs before signing the app bundle.
+  if [[ -d "$staged_app/Frameworks" ]]; then
+    find "$staged_app/Frameworks" \( -name "*.framework" -o -name "*.dylib" \) -print0 | while IFS= read -r -d '' item; do
+      codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$item"
+    done
+  fi
+
+  codesign --force --sign "$SIGN_IDENTITY" --entitlements "$ent_to_use" --timestamp=none "$staged_app"
+  codesign --verify --deep --strict --verbose=2 "$staged_app"
+  echo "==> Signed entitlements:"
+  codesign -d --entitlements :- "$staged_app" 2>/dev/null || true
+  IS_SIGNED=1
+fi
+
 mkdir -p "$OUT"
-ipa_name="mydouyin-ios-${VERSION}-unsigned.ipa"
+if [[ $IS_SIGNED -eq 1 ]]; then
+  ipa_name="mydouyin-ios-${VERSION}-signed.ipa"
+else
+  ipa_name="mydouyin-ios-${VERSION}-unsigned.ipa"
+fi
 ipa_path="$OUT/$ipa_name"
 rm -f "$ipa_path"
 

@@ -7,11 +7,11 @@ import UIKit
 @MainActor
 final class LongPlayerViewController: UIViewController {
 
-    private var card: MediaCard
+    var card: MediaCard
     private var episodeIndex: Int
     /// Opened without an episode: the stream waits for the detail's resume episode.
     private let startsAtResume: Bool
-    private let store: AppStore
+    let store: AppStore
     private let router: AppRouting
     private var detail: MediaDetailData
     /// A finished download playing from disk or the core's local bundle: no /api/v1/play, no detail fetch.
@@ -43,8 +43,8 @@ final class LongPlayerViewController: UIViewController {
     /// The core's like / collect / follow state for the card on stage.
     private var actions: PlayActionState?
     private var loadedSessionId = ""
-    private var subtitleTrack: SubtitleTrack?
-    private var subtitleItem: SubtitleTrackItem?
+    var subtitleTrack: SubtitleTrack?
+    var subtitleItem: SubtitleTrackItem?
     private var subtitleTask: Task<Void, Never>?
     private struct InlineReplyTarget {
         let root: CommentItem
@@ -92,8 +92,8 @@ final class LongPlayerViewController: UIViewController {
 
     // Live multi-grid state
     private var liveLayout: LiveGridLayout
-    private var liveRooms: [MediaCard] = []
-    private var activeLiveTileIndex: Int = 0
+    var liveRooms: [MediaCard] = []
+    var activeLiveTileIndex: Int = 0
 
     // Portrait lower tab state: 0 = 简介, 1 = 评论
     private var activeTabIndex: Int = 0
@@ -110,10 +110,10 @@ final class LongPlayerViewController: UIViewController {
     private let liveGridContainer = UIView()
     private let danmakuLayerView = UIView()
 
-    private let subtitleContainer = UIView()
-    private let subtitleZhLabel = UILabel()
-    private let subtitleEnLabel = UILabel()
-    private var subtitleBottomConstraint: NSLayoutConstraint!
+    let subtitleContainer = UIView()
+    let subtitleZhLabel = UILabel()
+    let subtitleEnLabel = UILabel()
+    var subtitleBottomConstraint: NSLayoutConstraint!
 
     private let hudOverlay = LongPlayerPassThroughView()
     private let topScrim = GradientView(
@@ -295,7 +295,7 @@ final class LongPlayerViewController: UIViewController {
     private static let postableCommentSources: Set<ModeID> = [.douyin, .bili, .tiktok]
 
     private var accentColor: UIColor { Theme.accent(for: card.source) }
-    private var isLiveMode: Bool { card.isLive || card.source == .live }
+    var isLiveMode: Bool { card.isLive || card.source == .live }
     /// Film and drama sites, built-in or plugin, get the cinema chrome (seasons, lines, cast).
     private var isCinemaVODMode: Bool { card.source.group == .vodDrama }
     /// Sites with creator pages, and a plugin work whose author came with a token for one.
@@ -364,7 +364,7 @@ final class LongPlayerViewController: UIViewController {
         routeOptions.filter { $0.id != "season" }
     }
 
-    private var useGrid: Bool { isLiveMode && liveLayout != .single && liveRooms.count >= 2 }
+    var useGrid: Bool { isLiveMode && liveLayout != .single && liveRooms.count >= 2 }
 
     // MARK: - Init
 
@@ -507,6 +507,7 @@ final class LongPlayerViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         store.recordHistory(card)
+        donateCurrentMediaUserActivity()
         scheduleAutoHideHUD()
         becomeFirstResponder()
     }
@@ -611,6 +612,10 @@ final class LongPlayerViewController: UIViewController {
             UIKeyCommand(title: "干净截屏存相册", action: #selector(handleKeyCleanScreenshot), input: "s", modifierFlags: [.command, .shift]),
             UIKeyCommand(title: "返回 / 退出全屏", action: #selector(handleKeyEscape), input: UIKeyCommand.inputEscape, modifierFlags: []),
         ]
+        if isLiveMode, liveRooms.count > 1 {
+            commands.append(UIKeyCommand(title: "上一个直播间", action: #selector(handleKeyPrevLiveRoom), input: UIKeyCommand.inputUpArrow, modifierFlags: []))
+            commands.append(UIKeyCommand(title: "下一个直播间", action: #selector(handleKeyNextLiveRoom), input: UIKeyCommand.inputDownArrow, modifierFlags: []))
+        }
         if supportsSidePanelToggle(at: view.bounds.size) {
             commands.append(UIKeyCommand(title: "显示 / 隐藏右侧详情栏", action: #selector(didTapToggleSidePanel), input: "i", modifierFlags: []))
             commands.append(UIKeyCommand(title: "显示 / 隐藏右侧详情栏", action: #selector(didTapToggleSidePanel), input: "\\", modifierFlags: .command))
@@ -2260,7 +2265,7 @@ final class LongPlayerViewController: UIViewController {
 
     // MARK: - Stage Content Refresh
 
-    private func refreshStageContent() {
+    func refreshStageContent() {
         stageTitleLabel.text = card.title
         applyScrubberStyle()
         airPlayButton.activeTintColor = accentColor
@@ -2450,7 +2455,7 @@ final class LongPlayerViewController: UIViewController {
         return tile
     }
 
-    private func refreshDanmakuAndSubtitleVisuals() {
+    func refreshDanmakuAndSubtitleVisuals() {
         let danmakuOn = store.settings.danmakuEnabled && !useGrid
         danmakuLayerView.isHidden = !danmakuOn
         danmakuEngine.applySettings()
@@ -2480,12 +2485,16 @@ final class LongPlayerViewController: UIViewController {
         danmakuPillControl.accessibilityLabel = store.settings.danmakuEnabled ? "弹幕已开启，点击关闭" : "弹幕已关闭，点击开启"
 
         refreshSubtitleCue()
-        subtitleBottomConstraint.constant = isHUDVisible ? (isFullscreen ? -88 : (isLiveMode ? -46 : -68)) : -12
+        applySubtitleVisualStyle()
     }
 
-    /// Shows the cue at the current position, or hides the pill between cues.
+    /// Shows the cue at the current position (with user time-offset calibration), or hides the pill between cues.
     private func refreshSubtitleCue() {
-        let cue = store.settings.subtitlesEnabled && !useGrid ? subtitleTrack?.cue(at: playback.currentSec) : nil
+        let lookupSec = SubtitleStyleStore.adjustedPlaybackSecond(
+            playback.currentSec,
+            offsetSec: SubtitleStyleStore.shared.config.timeOffsetSec
+        )
+        let cue = store.settings.subtitlesEnabled && !useGrid ? subtitleTrack?.cue(at: lookupSec) : nil
         subtitleContainer.isHidden = cue == nil
         subtitleZhLabel.text = cue?.primaryText
         subtitleZhLabel.numberOfLines = 2
@@ -2554,7 +2563,7 @@ final class LongPlayerViewController: UIViewController {
         liveGridButton.configuration = gridConfig
     }
 
-    private func rebuildMoreMenu() {
+    func rebuildMoreMenu() {
         var actions: [UIMenuElement] = []
 
         actions.append(UIAction(
@@ -2615,6 +2624,13 @@ final class LongPlayerViewController: UIViewController {
             })
 
             actions.append(UIAction(
+                title: "字幕样式与外挂 .srt/.vtt 字幕",
+                image: UIImage(systemName: "captions.bubble.fill")
+            ) { [weak self] _ in
+                self?.presentSubtitleStyleAndImportSheet()
+            })
+
+            actions.append(UIAction(
                 title: store.settings.autoplayNext ? "关闭自动连播" : "开启自动连播",
                 image: UIImage(systemName: "play.square.stack")
             ) { [weak self] _ in
@@ -2653,6 +2669,18 @@ final class LongPlayerViewController: UIViewController {
             actions.append(UIAction(title: "离线下载", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
                 self?.downloadCurrentEpisode()
             })
+        }
+
+        if isLiveMode, liveRooms.count > 1 {
+            let liveSwitchMenu = UIMenu(title: "切换开播直播间", image: UIImage(systemName: "dot.radiowaves.left.and.right"), children: [
+                UIAction(title: "上一个直播间（↑）") { [weak self] _ in
+                    self?.switchLiveRoom(delta: -1)
+                },
+                UIAction(title: "下一个直播间（↓）") { [weak self] _ in
+                    self?.switchLiveRoom(delta: 1)
+                },
+            ])
+            actions.append(liveSwitchMenu)
         }
 
         actions.append(UIAction(
@@ -2848,7 +2876,7 @@ final class LongPlayerViewController: UIViewController {
         }
     }
 
-    private func rebuildInfoTab(preservingScroll: Bool = true) {
+    func rebuildInfoTab(preservingScroll: Bool = true) {
         preserveScrollOffset(in: introScrollView, preservingScroll: preservingScroll) {
             introContentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
             buildOverviewTab()
@@ -4565,7 +4593,7 @@ final class LongPlayerViewController: UIViewController {
     }
 
     /// Opens the card on stage at `episodeIndex` (the core picks the route it left off on).
-    private func startStream(startAt: Int? = nil) {
+    func startStream(startAt: Int? = nil) {
         if let offlineDownload {
             engine.openOffline(store.coreRepository?.offlineSession(offlineDownload), card: card, startAt: startAt)
             mount(engine.videoView, in: videoHost)
@@ -7420,157 +7448,5 @@ private final class StageSeekRippleView: UIView {
             isHidden = true
             transform = .identity
         }
-    }
-}
-
-// MARK: - Lightweight UPnP / DLNA LAN Cast Engine (SSDP + AVTransport SOAP)
-
-struct DLNADevice: Hashable, Sendable {
-    let friendlyName: String
-    let host: String
-    let locationURL: URL
-    let controlURL: URL
-}
-
-actor DLNACastManager {
-    static let shared = DLNACastManager()
-
-    func discoverDevices(timeoutSeconds: Double = 2.0) async -> [DLNADevice] {
-        let locations = await Task.detached(priority: .userInitiated) {
-            Self.ssdpDiscoverLocations(timeoutSeconds: timeoutSeconds)
-        }.value
-        var found: [DLNADevice] = []
-        var seenControls = Set<String>()
-        for loc in locations {
-            if let dev = await fetchDeviceDescription(locationURL: loc),
-               seenControls.insert(dev.controlURL.absoluteString).inserted {
-                found.append(dev)
-            }
-        }
-        return found.sorted { $0.friendlyName.localizedCaseInsensitiveCompare($1.friendlyName) == .orderedAscending }
-    }
-
-    func cast(url: URL, title: String, to device: DLNADevice) async throws {
-        let escapedURL = Self.xmlEscape(url.absoluteString)
-        let escapedTitle = Self.xmlEscape(title)
-        let didl = """
-        &lt;DIDL-Lite xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/&quot; xmlns:dc=&quot;http://purl.org/dc/elements/1.1/&quot; xmlns:upnp=&quot;urn:schemas-upnp-org:metadata-1-0/upnp/&quot;&gt;&lt;item id=&quot;0&quot; parentID=&quot;-1&quot; restricted=&quot;1&quot;&gt;&lt;dc:title&gt;\(escapedTitle)&lt;/dc:title&gt;&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;&lt;res protocolInfo=&quot;http-get:*:video/mp4:*&quot;&gt;\(escapedURL)&lt;/res&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;
-        """
-        let setBody = """
-        <?xml version="1.0" encoding="utf-8"?>
-        <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
-          <s:Body>
-            <u:SetAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
-              <InstanceID>0</InstanceID>
-              <CurrentURI>\(escapedURL)</CurrentURI>
-              <CurrentURIMetaData>\(didl)</CurrentURIMetaData>
-            </u:SetAVTransportURI>
-          </s:Body>
-        </s:Envelope>
-        """
-        try await sendSOAP(controlURL: device.controlURL, action: "SetAVTransportURI", body: setBody)
-
-        let playBody = """
-        <?xml version="1.0" encoding="utf-8"?>
-        <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
-          <s:Body>
-            <u:Play xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
-              <InstanceID>0</InstanceID>
-              <Speed>1</Speed>
-            </u:Play>
-          </s:Body>
-        </s:Envelope>
-        """
-        try await sendSOAP(controlURL: device.controlURL, action: "Play", body: playBody)
-    }
-
-    private func sendSOAP(controlURL: URL, action: String, body: String) async throws {
-        var req = URLRequest(url: controlURL)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 6
-        req.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
-        req.setValue("\"urn:schemas-upnp-org:service:AVTransport:1#\(action)\"", forHTTPHeaderField: "SOAPACTION")
-        req.httpBody = Data(body.utf8)
-        let (_, response) = try await URLSession.shared.data(for: req)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw NSError(domain: "DLNACast", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "设备拒绝投屏（HTTP \(http.statusCode)）"])
-        }
-    }
-
-    private func fetchDeviceDescription(locationURL: URL) async -> DLNADevice? {
-        var req = URLRequest(url: locationURL)
-        req.timeoutInterval = 3
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
-              let xml = String(data: data, encoding: .utf8) else { return nil }
-        let name = Self.extractXMLTag("friendlyName", from: xml) ?? (locationURL.host ?? "DLNA 设备")
-        guard let controlPath = Self.extractAVTransportControlURL(from: xml),
-              let controlURL = URL(string: controlPath, relativeTo: locationURL)?.absoluteURL else {
-            return nil
-        }
-        return DLNADevice(friendlyName: name, host: locationURL.host ?? "", locationURL: locationURL, controlURL: controlURL)
-    }
-
-    private static func extractXMLTag(_ tag: String, from xml: String) -> String? {
-        guard let open = xml.range(of: "<\(tag)>", options: .caseInsensitive),
-              let close = xml.range(of: "</\(tag)>", options: .caseInsensitive, range: open.upperBound..<xml.endIndex) else {
-            return nil
-        }
-        return String(xml[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func extractAVTransportControlURL(from xml: String) -> String? {
-        guard let svcRange = xml.range(of: "AVTransport", options: .caseInsensitive) else { return nil }
-        let tail = String(xml[svcRange.lowerBound...])
-        return extractXMLTag("controlURL", from: tail)
-    }
-
-    private static func xmlEscape(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-    }
-
-    private static func ssdpDiscoverLocations(timeoutSeconds: Double) -> [URL] {
-        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-        guard fd >= 0 else { return [] }
-        defer { close(fd) }
-
-        var tv = timeval(tv_sec: 0, tv_usec: 350_000)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-
-        var dest = sockaddr_in()
-        dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        dest.sin_family = sa_family_t(AF_INET)
-        dest.sin_port = in_port_t(1900).bigEndian
-        inet_pton(AF_INET, "239.255.255.250", &dest.sin_addr)
-
-        let probe = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n"
-        probe.withCString { cstr in
-            withUnsafePointer(to: &dest) { ptr in
-                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                    _ = sendto(fd, cstr, strlen(cstr), 0, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
-                }
-            }
-        }
-
-        var found: [URL] = []
-        var seen = Set<String>()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        while Date() < deadline {
-            let received = recv(fd, &buffer, buffer.count, 0)
-            if received <= 0 { continue }
-            guard let text = String(bytes: buffer[0..<received], encoding: .utf8) else { continue }
-            for line in text.components(separatedBy: "\r\n") {
-                if line.lowercased().hasPrefix("location:") {
-                    let raw = line.dropFirst("location:".count).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if seen.insert(raw).inserted, let url = URL(string: raw) {
-                        found.append(url)
-                    }
-                }
-            }
-        }
-        return found
     }
 }

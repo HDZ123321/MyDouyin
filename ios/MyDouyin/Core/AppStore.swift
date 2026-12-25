@@ -592,6 +592,7 @@ final class AppStore {
     func refreshHistory() async {
         guard let coreRepository, let items = try? await coreRepository.history(limit: 60) else { return }
         watchHistory = items
+        SpotlightIndexManager.shared.indexBatch(items)
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
     }
 
@@ -617,11 +618,14 @@ final class AppStore {
 
     private func upsertDownload(_ item: CoreDownloadItem) {
         guard !item.jobId.isEmpty else { return }
+        var previous: CoreDownloadItem?
         if let index = downloads.firstIndex(where: { $0.jobId == item.jobId }) {
+            previous = downloads[index]
             downloads[index] = item
         } else {
             downloads.insert(item, at: 0)
         }
+        DownloadPolicyAndNotifyManager.shared.handleDownloadStateChange(previous: previous, updated: item)
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
     }
 
@@ -630,6 +634,15 @@ final class AppStore {
         for card: MediaCard, episodeIndex: Int = 0, episodeId: String = "", routeId: String = "",
         quality: String = "", audioQuality: String = ""
     ) async throws {
+        let gate = DownloadPolicyAndNotifyManager.shared.canStartDownloadNow()
+        if !gate.allowed {
+            throw NSError(
+                domain: "MyDouyin.DownloadPolicy",
+                code: 403,
+                userInfo: [NSLocalizedDescriptionKey: gate.reason ?? "当前网络不允许离线下载"]
+            )
+        }
+        DownloadPolicyAndNotifyManager.shared.requestNotificationAuthorizationIfNeeded()
         let client = try await self.client()
         let item = try await client.enqueueDownload(CoreDownloadRequest(
             source: card.source, id: card.id,
@@ -1541,6 +1554,7 @@ final class AppStore {
         guard !PrivacySecurityManager.shared.isIncognitoEnabled else { return }
         watchHistory.removeAll { $0.id == card.id && $0.source == card.source }
         watchHistory.insert(card, at: 0)
+        SpotlightIndexManager.shared.index(card: card)
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
     }
 
@@ -2172,6 +2186,7 @@ final class PrivacySecurityManager {
             set.insert(mode.rawValue)
         }
         lockedModeIDs = set
+        SpotlightIndexManager.shared.removeLockedModeItems()
     }
 
     func isModeLocked(_ mode: ModeID) -> Bool {

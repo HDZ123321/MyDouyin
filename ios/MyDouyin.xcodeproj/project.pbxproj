@@ -108,6 +108,12 @@
 		EF82801820B177CF0ABBEF7E /* MainShellController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 037B2773C41AB722ADF5ED25 /* MainShellController.swift */; };
 		F589ECBC488FF58112491CCF /* DouyinMix1389Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A00F5086AC3E9FD64F5557 /* DouyinMix1389Tests.swift */; };
 		F6BCAF54E0E89645C5D98907 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4299BEF4C8E70E89F50A9C2C /* AppStore.swift */; };
+		A11000010000000000000001 /* CrashDiagnosticsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000020000000000000001 /* CrashDiagnosticsManager.swift */; };
+		A11000010000000000000002 /* CloudSyncManagers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000020000000000000002 /* CloudSyncManagers.swift */; };
+		A11000010000000000000003 /* SpotlightAndFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000020000000000000003 /* SpotlightAndFonts.swift */; };
+		A11000010000000000000004 /* LongPlayer+Enhancements.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000020000000000000004 /* LongPlayer+Enhancements.swift */; };
+		A11000010000000000000005 /* ShortFeed+PiPAndPad.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000020000000000000005 /* ShortFeed+PiPAndPad.swift */; };
+		A11000010000000000000006 /* Browse+StageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11000020000000000000006 /* Browse+StageManager.swift */; };
 		FBD91842C5CFF86C6FDB58DD /* PlaybackEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51889208F75BD4B17A613925 /* PlaybackEngineTests.swift */; };
 		FC2FE18B0C64C02C64E5BCAC /* FeedPlayerPool.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0759B29B8DAB56DA0020D2AE /* FeedPlayerPool.swift */; };
 		FD35B2E8FBA9D8445D0C0699 /* BrowseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5484FC7A33DB3609F82CD2D /* BrowseViewController.swift */; };
@@ -153,6 +159,12 @@
 		3C4EA6BF6CCDB39260580CE0 /* CoreRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreRuntime.swift; sourceTree = "<group>"; };
 		40CC06D683B1DCE5C14F7A0A /* CoreMediaRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreMediaRepository.swift; sourceTree = "<group>"; };
 		4299BEF4C8E70E89F50A9C2C /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStore.swift; sourceTree = "<group>"; };
+		A11000020000000000000001 /* CrashDiagnosticsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashDiagnosticsManager.swift; sourceTree = "<group>"; };
+		A11000020000000000000002 /* CloudSyncManagers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSyncManagers.swift; sourceTree = "<group>"; };
+		A11000020000000000000003 /* SpotlightAndFonts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotlightAndFonts.swift; sourceTree = "<group>"; };
+		A11000020000000000000004 /* LongPlayer+Enhancements.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LongPlayer+Enhancements.swift"; sourceTree = "<group>"; };
+		A11000020000000000000005 /* ShortFeed+PiPAndPad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ShortFeed+PiPAndPad.swift"; sourceTree = "<group>"; };
+		A11000020000000000000006 /* Browse+StageManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Browse+StageManager.swift"; sourceTree = "<group>"; };
 		42A278713CC8B0AD85F41EF2 /* SearchViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchViewController.swift; sourceTree = "<group>"; };
 		44FE65D1B17DE84B532EBF52 /* DouyinDMViewControllers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DouyinDMViewControllers.swift; sourceTree = "<group>"; };
 		45DEA00360F71D8623450E5D /* CommentsSheetController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentsSheetController.swift; sourceTree = "<group>"; };
@@ -268,6 +280,7 @@
 		1B0DCABD936F010B6A04182D /* Browse */ = {
 			isa = PBXGroup;
 			children = (
+				A11000020000000000000006 /* Browse+StageManager.swift */,
 				C5484FC7A33DB3609F82CD2D /* BrowseViewController.swift */,
 				2182137CAD1114F1175C43C9 /* MediaCardCells.swift */,
 			);
@@ -335,6 +348,9 @@
 			children = (
 				4299BEF4C8E70E89F50A9C2C /* AppStore.swift */,
 				AEE46540AF20803C146F84FE /* AppStore+PluginDeck.swift */,
+				A11000020000000000000002 /* CloudSyncManagers.swift */,
+				A11000020000000000000001 /* CrashDiagnosticsManager.swift */,
+				A11000020000000000000003 /* SpotlightAndFonts.swift */,
 				988204B46600FDD004D832B7 /* CoreClient.swift */,
 				8072097D5DDD0120FDD6FC48 /* CoreEventStream.swift */,
 				40CC06D683B1DCE5C14F7A0A /* CoreMediaRepository.swift */,
@@ -398,8 +414,10 @@
 				F1E0039D55FB9BA5938DB64A /* DouyinVerifyController.swift */,
 				0759B29B8DAB56DA0020D2AE /* FeedPlayerPool.swift */,
 				CFBCE2F59325F28791B89CEE /* LongPlayerViewController.swift */,
+				A11000020000000000000004 /* LongPlayer+Enhancements.swift */,
 				DE828A75BDAC5BF6F067DECB /* MixEpisodesViewController.swift */,
 				38F038C2CCA3921980999755 /* ShortFeedViewController.swift */,
+				A11000020000000000000005 /* ShortFeed+PiPAndPad.swift */,
 				812C3755144F822CB2AFF0D8 /* ShortPhotoStageView.swift */,
 			);
 			path = Players;
@@ -681,6 +699,12 @@
 				45B47D0217922854FE884397 /* AppRouter.swift in Sources */,
 				20070E181411F946F971EB02 /* AppStore+PluginDeck.swift in Sources */,
 				F6BCAF54E0E89645C5D98907 /* AppStore.swift in Sources */,
+				A11000010000000000000001 /* CrashDiagnosticsManager.swift in Sources */,
+				A11000010000000000000002 /* CloudSyncManagers.swift in Sources */,
+				A11000010000000000000003 /* SpotlightAndFonts.swift in Sources */,
+				A11000010000000000000004 /* LongPlayer+Enhancements.swift in Sources */,
+				A11000010000000000000005 /* ShortFeed+PiPAndPad.swift in Sources */,
+				A11000010000000000000006 /* Browse+StageManager.swift in Sources */,
 				7ED181B57C342D133FC62043 /* ArtworkView.swift in Sources */,
 				BD64931035B08DB66184E5C8 /* AudioPlaybackManager.swift in Sources */,
 				664988320755747159CB9D3A /* AudioPlayerViewController.swift in Sources */,

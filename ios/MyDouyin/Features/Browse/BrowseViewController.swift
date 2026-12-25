@@ -1243,7 +1243,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             return layoutSection
 
         case .shortGrid(let title, _):
-            let columns = width >= 1160 ? 5 : (width >= 860 ? 4 : (width >= 580 ? 3 : 2))
+            let columns = StageManagerBrowseLayout.posterColumns(for: width)
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
                 heightDimension: .estimated(280)
@@ -1380,7 +1380,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
         case .landscapeGrid(let title, _), .liveGrid(let title, _):
             // Bilibili-app density: narrow gutters so the columns of video get the width.
-            let columns = width >= 1160 ? 4 : (width >= 760 ? 3 : 2)
+            let columns = StageManagerBrowseLayout.landscapeColumns(for: width)
             let gutter: CGFloat = 8
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),

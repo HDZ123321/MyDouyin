@@ -966,6 +966,108 @@ final class FeatureContractTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testProCertificateAndAllUpgradesContracts() throws {
+        // 1. Subtitle style & time-offset calibration
+        var style = SubtitleStyleConfig(fontSize: 40, bottomExtraOffset: 200, backgroundOpacity: 1.5, textOutlineEnabled: true, timeOffsetSec: 1.26, bilingualSecondaryScale: 0.5)
+        style.clamped()
+        XCTAssertEqual(style.fontSize, 30)
+        XCTAssertEqual(style.bottomExtraOffset, 140)
+        XCTAssertEqual(style.backgroundOpacity, 0.95)
+        XCTAssertEqual(style.timeOffsetSec, 1.5, accuracy: 0.001)
+        XCTAssertEqual(style.bilingualSecondaryScale, 0.7, accuracy: 0.001)
+        XCTAssertEqual(SubtitleStyleStore.adjustedPlaybackSecond(10.0, offsetSec: 0.5), 10.5, accuracy: 0.001)
+        XCTAssertEqual(SubtitleStyleStore.adjustedPlaybackSecond(0.2, offsetSec: -1.0), 0.0, accuracy: 0.001)
+
+        // 2. Fanqie / Novel 100-chapter TOC section splitting (#1502)
+        let ranges = NovelTOCSections.ranges(totalCount: 250)
+        XCTAssertEqual(ranges, [0..<100, 100..<200, 200..<250])
+        XCTAssertEqual(NovelTOCSections.sectionIndex(for: 0, totalCount: 250), 0)
+        XCTAssertEqual(NovelTOCSections.sectionIndex(for: 145, totalCount: 250), 1)
+        XCTAssertEqual(NovelTOCSections.sectionIndex(for: 249, totalCount: 250), 2)
+        XCTAssertTrue(NovelTOCSections.ranges(totalCount: 0).isEmpty)
+
+        // 3. WebDAV URL normalization & safety validation
+        let dirURL = try XCTUnwrap(WebDAVSyncManager.normalizedDirectoryURL(server: "https://dav.example.com/dav", directory: "/MyDouyinBackup/"))
+        XCTAssertEqual(dirURL.absoluteString, "https://dav.example.com/dav/MyDouyinBackup/")
+        let bundleURL = try XCTUnwrap(WebDAVSyncManager.bundleFileURL(server: "https://dav.example.com/dav", directory: "MyDouyinBackup"))
+        XCTAssertTrue(bundleURL.absoluteString.hasSuffix("/MyDouyinBackup/\(WebDAVSyncManager.bundleFileName)"))
+        XCTAssertNil(WebDAVSyncManager.normalizedDirectoryURL(server: "ftp://invalid.example.com", directory: "backup"))
+
+        // 4. Spotlight privacy filter (never indexes incognito or locked modes)
+        let normalCard = MediaCard(
+            id: "bv-1", source: .bili, title: "4K 演示视频", subtitle: "",
+            author: "Up主", authorId: "u1", aspect: .landscape, badge: "", categoryTag: "科技", score: "",
+            durationSec: 300, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: false,
+            viewerCountText: "", likeCountText: "", commentCountText: "", publishedText: "",
+            artworkMood: .slateCobalt, artworkMonogram: "B", coverURL: nil
+        )
+        XCTAssertTrue(SpotlightIndexManager.shouldIndex(normalCard, incognito: false, lockedModes: []))
+        XCTAssertFalse(SpotlightIndexManager.shouldIndex(normalCard, incognito: true, lockedModes: []))
+        XCTAssertFalse(SpotlightIndexManager.shouldIndex(normalCard, incognito: false, lockedModes: ["bili"]))
+
+        // 5. Stage Manager continuous width breakpoints & Live Area quick filter (#1503)
+        XCTAssertEqual(StageManagerBrowseLayout.landscapeColumns(for: 390), 2)
+        XCTAssertEqual(StageManagerBrowseLayout.landscapeColumns(for: 640), 3)
+        XCTAssertEqual(StageManagerBrowseLayout.landscapeColumns(for: 980), 4)
+        XCTAssertEqual(StageManagerBrowseLayout.landscapeColumns(for: 1280), 5)
+        XCTAssertEqual(StageManagerBrowseLayout.posterColumns(for: 520), 3)
+        XCTAssertEqual(StageManagerBrowseLayout.posterColumns(for: 1024), 5)
+
+        let liveCards = ["游戏", "游戏", "颜值", "科技"].enumerated().map { idx, area in
+            MediaCard(
+                id: "live-\(idx)", source: .live, title: "Room \(idx)", subtitle: "",
+                author: "Host \(idx)", authorId: "h\(idx)", aspect: .landscape, badge: "", categoryTag: area, score: "",
+                durationSec: 0, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: true, isVertical: false,
+                viewerCountText: "1000", likeCountText: "", commentCountText: "", publishedText: "",
+                artworkMood: .slateCobalt, artworkMonogram: "L", coverURL: nil
+            )
+        }
+        let areas = LiveAreaQuickFilter.availableAreas(from: liveCards)
+        XCTAssertEqual(areas, [LiveAreaQuickFilter.allAreaLabel, "游戏", "颜值", "科技"])
+        XCTAssertEqual(LiveAreaQuickFilter.filter(liveCards, area: "游戏").count, 2)
+        XCTAssertEqual(LiveAreaQuickFilter.filter(liveCards, area: LiveAreaQuickFilter.allAreaLabel).count, 4)
+
+        // 6. Crash diagnostics persistence round-trip
+        let diag = CrashDiagnosticsManager.shared
+        diag.clearAllReports()
+        diag.recordActiveScreen("UnitTestScreen")
+        diag.recordDiagnosticEvent(name: "SyntheticCheck", reason: "CI smoke check", stack: ["frame0", "frame1"])
+        let savedReports = diag.allReports()
+        XCTAssertEqual(savedReports.first?.name, "SyntheticCheck")
+        XCTAssertEqual(savedReports.first?.screenName, "UnitTestScreen")
+        diag.clearAllReports()
+
+        // 7. Multi-size Stage Manager & rotation layout smoke test across core VCs
+        let store = AppStore.shared
+        let router = AppRouter(store: store)
+        let viewports = [
+            CGRect(x: 0, y: 0, width: 1194, height: 834), // iPad Landscape
+            CGRect(x: 0, y: 0, width: 834, height: 1194), // iPad Portrait
+            CGRect(x: 0, y: 0, width: 520, height: 780),  // Stage Manager narrow window
+            CGRect(x: 0, y: 0, width: 390, height: 844),  // iPhone Portrait
+        ]
+        let controllers: [UIViewController] = [
+            CrashDiagnosticsViewController(),
+            CloudSyncSettingsViewController(store: store),
+            SettingsViewController(store: store, router: router),
+            LibraryViewController(store: store, router: router),
+            LongPlayerViewController(card: normalCard, episodeIndex: 0, multiLive: false, store: store, router: router),
+            LongPlayerViewController(card: liveCards[0], episodeIndex: 0, multiLive: false, store: store, router: router),
+            NovelReaderViewController(book: normalCard, chapterIndex: 0, store: store),
+        ]
+        for vc in controllers {
+            vc.loadViewIfNeeded()
+            for frame in viewports {
+                vc.view.frame = frame
+                vc.view.layoutIfNeeded()
+            }
+            if let player = vc as? LongPlayerViewController {
+                player.stopForFloatingMiniClose()
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     override func tearDown() {

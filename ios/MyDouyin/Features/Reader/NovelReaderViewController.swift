@@ -1,4 +1,5 @@
 import UIKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class NovelReaderViewController: UIViewController {
@@ -110,6 +111,7 @@ final class NovelReaderViewController: UIViewController {
 
     private let tocButton = UIButton(type: .system)
     private let autoReadButton = UIButton(type: .system)
+    private let customFontButton = UIButton(type: .system)
 
     private nonisolated(unsafe) var autoTurnTimer: Timer?
 
@@ -644,7 +646,7 @@ final class NovelReaderViewController: UIViewController {
         styleRow.addArrangedSubview(UIView())
         styleRow.addArrangedSubview(swatchesGroup)
 
-        // Row 3: TOC / Auto page turn
+        // Row 3: TOC / Auto page turn / Custom font
         let actionsRow = UIStackView()
         actionsRow.axis = .horizontal
         actionsRow.distribution = .fillEqually
@@ -652,9 +654,11 @@ final class NovelReaderViewController: UIViewController {
 
         configureBottomActionButton(tocButton, symbol: "list.bullet", title: "目录", action: #selector(didTapTOC))
         configureBottomActionButton(autoReadButton, symbol: "book.pages", title: "自动翻页", action: #selector(didTapCycleAutoRead))
+        configureBottomActionButton(customFontButton, symbol: "textformat", title: "字体", action: #selector(didTapCustomFontPicker))
 
         actionsRow.addArrangedSubview(tocButton)
         actionsRow.addArrangedSubview(autoReadButton)
+        actionsRow.addArrangedSubview(customFontButton)
 
         panelStack.addArrangedSubview(sliderPreviewLabel)
         panelStack.addArrangedSubview(sliderRow)
@@ -778,7 +782,7 @@ final class NovelReaderViewController: UIViewController {
         brightnessSlider.maximumTrackTintColor = colors.inkDim.withAlphaComponent(0.25)
         fontSizeLabel.textColor = colors.ink
 
-        for btn in [fontDecreaseButton, fontIncreaseButton, tocButton, autoReadButton] {
+        for btn in [fontDecreaseButton, fontIncreaseButton, tocButton, autoReadButton, customFontButton] {
             var cfg = btn.configuration
             cfg?.baseBackgroundColor = colors.background
             cfg?.baseForegroundColor = colors.ink
@@ -878,7 +882,7 @@ final class NovelReaderViewController: UIViewController {
             append(notice, font: .systemFont(ofSize: 14, weight: .medium), color: accentColor, style: style(spacingAfter: fontSize))
         }
 
-        let bodyFont = UIFont(name: "PingFangSC-Regular", size: fontSize) ?? .systemFont(ofSize: fontSize, weight: .regular)
+        let bodyFont = CustomFontLibrary.shared.readerBodyFont(size: fontSize)
         let body = style(spacingAfter: fontSize * 0.85, indent: fontSize * 2, lineSpacing: fontSize * 0.65)
         var starts: [Int] = []
         for paragraph in chapterData.locked ? [] : chapterData.paragraphs {
@@ -2102,6 +2106,60 @@ final class NovelReaderViewController: UIViewController {
         }
         syncIdleTimer()
     }
+
+    @objc private func didTapCustomFontPicker() {
+        let current = CustomFontLibrary.shared.selectedFontName
+        let sheet = UIAlertController(
+            title: "阅读器字体（支持导入本地 TTF / OTF）",
+            message: current.map { "当前字体：\($0)" } ?? "当前字体：系统默认（苹方）",
+            preferredStyle: .actionSheet
+        )
+        sheet.overrideUserInterfaceStyle = (paperTheme == .oledInk) ? .dark : .light
+        sheet.addAction(UIAlertAction(title: current == nil ? "系统默认（苹方） ✓" : "系统默认（苹方）", style: .default) { [weak self] _ in
+            CustomFontLibrary.shared.selectedFontName = nil
+            self?.layoutChapter(at: .first)
+            ToastPresenter.show("已切换为系统默认字体", in: self)
+        })
+        for font in CustomFontLibrary.shared.fonts {
+            let selected = (current == font.postScriptName)
+            sheet.addAction(UIAlertAction(title: selected ? "\(font.displayName) ✓" : font.displayName, style: .default) { [weak self] _ in
+                CustomFontLibrary.shared.selectedFontName = font.postScriptName
+                self?.layoutChapter(at: .first)
+                ToastPresenter.show("已切换字体：\(font.displayName)", in: self)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "从「文件」导入 .ttf / .otf 字体…", style: .default) { [weak self] _ in
+            self?.presentCustomFontDocumentPicker()
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = customFontButton
+            popover.sourceRect = customFontButton.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func presentCustomFontDocumentPicker() {
+        var types: [UTType] = [.font]
+        if let ttf = UTType(filenameExtension: "ttf") { types.append(ttf) }
+        if let otf = UTType(filenameExtension: "otf") { types.append(otf) }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+}
+
+extension NovelReaderViewController: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        do {
+            let imported = try CustomFontLibrary.shared.importFont(from: url)
+            layoutChapter(at: .first)
+            ToastPresenter.show("已导入并应用字体：\(imported.displayName)", in: self)
+        } catch {
+            ToastPresenter.show(error.localizedDescription, in: self, isError: true)
+        }
+    }
 }
 
 extension NovelReaderViewController: UIGestureRecognizerDelegate {
@@ -2142,8 +2200,31 @@ struct TOCRefreshResult: Equatable, Sendable {
     let addedCount: Int
 }
 
+/// Splits long novel tables of contents into 100-chapter sections (#1502).
+enum NovelTOCSections {
+    static let defaultChunkSize = 100
+
+    static func ranges(totalCount: Int, chunkSize: Int = defaultChunkSize) -> [Range<Int>] {
+        guard totalCount > 0, chunkSize > 0 else { return [] }
+        var result: [Range<Int>] = []
+        var start = 0
+        while start < totalCount {
+            let end = min(start + chunkSize, totalCount)
+            result.append(start..<end)
+            start = end
+        }
+        return result
+    }
+
+    static func sectionIndex(for chapterIndex: Int, totalCount: Int, chunkSize: Int = defaultChunkSize) -> Int {
+        guard totalCount > 0, chunkSize > 0 else { return 0 }
+        let clamped = min(max(chapterIndex, 0), totalCount - 1)
+        return clamped / chunkSize
+    }
+}
+
 @MainActor
-private final class ReaderTOCViewController: UITableViewController {
+private final class ReaderTOCViewController: UITableViewController, UISearchResultsUpdating {
     private let bookTitle: String
     private var titles: [String]
     private var currentIndex: Int
@@ -2155,6 +2236,13 @@ private final class ReaderTOCViewController: UITableViewController {
     private var reversedOrder: Bool = false
     private var isRefreshing: Bool = false
     private var refreshBarButton: UIBarButtonItem?
+    private var selectedSectionIndex: Int = 0
+    private var searchQuery: String = ""
+    private var sectionRanges: [Range<Int>] = []
+    private let sectionBarScroll = UIScrollView()
+    private let sectionBarStack = UIStackView()
+    private var sectionButtons: [UIButton] = []
+    private let searchController = UISearchController(searchResultsController: nil)
 
     init(
         bookTitle: String,
@@ -2179,6 +2267,21 @@ private final class ReaderTOCViewController: UITableViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    private var visibleChapterIndices: [Int] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty {
+            let matches = titles.indices.filter { titles[$0].localizedCaseInsensitiveContains(query) }
+            return reversedOrder ? Array(matches.reversed()) : matches
+        }
+        let baseIndices: [Int]
+        if sectionRanges.count > 1, sectionRanges.indices.contains(selectedSectionIndex) {
+            baseIndices = Array(sectionRanges[selectedSectionIndex])
+        } else {
+            baseIndices = Array(titles.indices)
+        }
+        return reversedOrder ? Array(baseIndices.reversed()) : baseIndices
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         let colors = Theme.readerColors(for: paperTheme)
@@ -2190,6 +2293,13 @@ private final class ReaderTOCViewController: UITableViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "toc")
 
         navigationItem.title = "目录 · \(bookTitle)"
+
+        searchController.searchResultsUpdater = self
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.searchBar.placeholder = "搜索章节名（共 \(titles.count) 章）"
+        navigationItem.searchController = searchController
+        navigationItem.hidesSearchBarWhenScrolling = false
+
         if onRefresh != nil {
             let refreshItem = UIBarButtonItem(
                 title: "刷新目录",
@@ -2208,32 +2318,147 @@ private final class ReaderTOCViewController: UITableViewController {
             tableView.refreshControl = control
         }
 
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
+        let reverseBtn = UIBarButtonItem(
             title: "倒序",
             style: .plain,
             target: self,
             action: #selector(didTapReverse)
         )
-        navigationItem.rightBarButtonItem?.tintColor = accent
+        reverseBtn.tintColor = accent
+        let locateBtn = UIBarButtonItem(
+            title: "定位",
+            style: .plain,
+            target: self,
+            action: #selector(didTapLocateCurrent)
+        )
+        locateBtn.tintColor = accent
+        navigationItem.rightBarButtonItems = [reverseBtn, locateBtn]
+
+        rebuildSections(selectCurrentChapterSection: true)
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        let row = reversedOrder ? (titles.count - 1 - currentIndex) : currentIndex
-        if row >= 0 && row < titles.count {
-            tableView.scrollToRow(at: IndexPath(row: row, section: 0), at: .middle, animated: false)
-        } else if titles.isEmpty, onRefresh != nil {
+        scrollToCurrentChapter(animated: false)
+        if titles.isEmpty, onRefresh != nil {
             didTapRefresh()
         }
     }
 
+    private func rebuildSections(selectCurrentChapterSection: Bool) {
+        sectionRanges = NovelTOCSections.ranges(totalCount: titles.count)
+        if selectCurrentChapterSection {
+            selectedSectionIndex = NovelTOCSections.sectionIndex(for: currentIndex, totalCount: titles.count)
+        } else if !sectionRanges.indices.contains(selectedSectionIndex) {
+            selectedSectionIndex = 0
+        }
+        searchController.searchBar.placeholder = "搜索章节名（共 \(titles.count) 章）"
+
+        guard sectionRanges.count > 1 else {
+            tableView.tableHeaderView = nil
+            return
+        }
+
+        let colors = Theme.readerColors(for: paperTheme)
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: max(view.bounds.width, 320), height: 48))
+        header.backgroundColor = colors.background
+
+        sectionBarScroll.showsHorizontalScrollIndicator = false
+        sectionBarScroll.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(sectionBarScroll)
+
+        sectionBarStack.arrangedSubviews.forEach {
+            sectionBarStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        sectionButtons.removeAll()
+        sectionBarStack.axis = .horizontal
+        sectionBarStack.spacing = 8
+        sectionBarStack.translatesAutoresizingMaskIntoConstraints = false
+        sectionBarScroll.addSubview(sectionBarStack)
+
+        for (idx, range) in sectionRanges.enumerated() {
+            var cfg = UIButton.Configuration.filled()
+            cfg.cornerStyle = .capsule
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+            cfg.attributedTitle = AttributedString(
+                "\(range.lowerBound + 1)-\(range.upperBound)",
+                attributes: AttributeContainer([.font: Theme.Font.tabularMeta(size: 12, weight: .semibold)])
+            )
+            let btn = UIButton(configuration: cfg)
+            btn.tag = idx
+            btn.addTarget(self, action: #selector(didTapSectionChip(_:)), for: .touchUpInside)
+            sectionButtons.append(btn)
+            sectionBarStack.addArrangedSubview(btn)
+        }
+
+        NSLayoutConstraint.activate([
+            sectionBarScroll.topAnchor.constraint(equalTo: header.topAnchor),
+            sectionBarScroll.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            sectionBarScroll.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            sectionBarScroll.bottomAnchor.constraint(equalTo: header.bottomAnchor),
+
+            sectionBarStack.topAnchor.constraint(equalTo: sectionBarScroll.contentLayoutGuide.topAnchor, constant: 8),
+            sectionBarStack.bottomAnchor.constraint(equalTo: sectionBarScroll.contentLayoutGuide.bottomAnchor, constant: -8),
+            sectionBarStack.leadingAnchor.constraint(equalTo: sectionBarScroll.contentLayoutGuide.leadingAnchor, constant: 14),
+            sectionBarStack.trailingAnchor.constraint(equalTo: sectionBarScroll.contentLayoutGuide.trailingAnchor, constant: -14),
+            sectionBarStack.heightAnchor.constraint(equalToConstant: 32),
+        ])
+        refreshSectionChipStyles()
+        tableView.tableHeaderView = header
+    }
+
+    private func refreshSectionChipStyles() {
+        let colors = Theme.readerColors(for: paperTheme)
+        for (idx, btn) in sectionButtons.enumerated() {
+            let selected = idx == selectedSectionIndex
+            var cfg = btn.configuration
+            cfg?.baseBackgroundColor = selected ? accent : colors.surface
+            cfg?.baseForegroundColor = selected ? .white : colors.ink
+            btn.configuration = cfg
+        }
+    }
+
+    @objc private func didTapSectionChip(_ sender: UIButton) {
+        guard sectionRanges.indices.contains(sender.tag) else { return }
+        selectedSectionIndex = sender.tag
+        refreshSectionChipStyles()
+        tableView.reloadData()
+        if tableView.numberOfRows(inSection: 0) > 0 {
+            tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: true)
+        }
+    }
+
+    @objc private func didTapLocateCurrent() {
+        searchQuery = ""
+        searchController.searchBar.text = nil
+        selectedSectionIndex = NovelTOCSections.sectionIndex(for: currentIndex, totalCount: titles.count)
+        refreshSectionChipStyles()
+        tableView.reloadData()
+        scrollToCurrentChapter(animated: true)
+    }
+
+    private func scrollToCurrentChapter(animated: Bool) {
+        let rows = visibleChapterIndices
+        if let row = rows.firstIndex(of: currentIndex), row < rows.count {
+            tableView.scrollToRow(at: IndexPath(row: row, section: 0), at: .middle, animated: animated)
+        }
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
+        searchQuery = searchController.searchBar.text ?? ""
+        tableView.reloadData()
+    }
+
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        titles.count
+        visibleChapterIndices.count
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "toc", for: indexPath)
-        let actualIdx = reversedOrder ? (titles.count - 1 - indexPath.row) : indexPath.row
+        let rows = visibleChapterIndices
+        guard rows.indices.contains(indexPath.row) else { return cell }
+        let actualIdx = rows[indexPath.row]
         let isCurrent = actualIdx == currentIndex
         let colors = Theme.readerColors(for: paperTheme)
 
@@ -2253,7 +2478,9 @@ private final class ReaderTOCViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let actualIdx = reversedOrder ? (titles.count - 1 - indexPath.row) : indexPath.row
+        let rows = visibleChapterIndices
+        guard rows.indices.contains(indexPath.row) else { return }
+        let actualIdx = rows[indexPath.row]
         dismiss(animated: true) { [onSelect] in
             onSelect(actualIdx)
         }
@@ -2261,7 +2488,7 @@ private final class ReaderTOCViewController: UITableViewController {
 
     @objc private func didTapReverse() {
         reversedOrder.toggle()
-        navigationItem.rightBarButtonItem?.title = reversedOrder ? "正序" : "倒序"
+        navigationItem.rightBarButtonItems?.first?.title = reversedOrder ? "正序" : "倒序"
         tableView.reloadData()
     }
 
@@ -2279,6 +2506,7 @@ private final class ReaderTOCViewController: UITableViewController {
                 let result = try await onRefresh()
                 self.titles = result.titles
                 self.currentIndex = result.currentIndex
+                self.rebuildSections(selectCurrentChapterSection: true)
                 self.tableView.reloadData()
                 ToastPresenter.show(NovelReaderViewController.tocRefreshToast(addedCount: result.addedCount), in: self)
             } catch {

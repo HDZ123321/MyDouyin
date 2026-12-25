@@ -62,6 +62,7 @@ final class SettingsViewController: UIViewController {
     }
 
     private enum StorageNetworkRow: Int, CaseIterable {
+        case cloudSync
         case networkHealthCheck
         case autoSyncToggle
         case imageCacheLimit
@@ -94,6 +95,7 @@ final class SettingsViewController: UIViewController {
     private enum AboutRow: Int, CaseIterable {
         case version
         case coreBridge
+        case crashDiagnostics
         case resetCoreConnection
         case clearImageCache
         case copyDiagnostics
@@ -978,6 +980,20 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         case .storageAndNetwork:
             guard let row = StorageNetworkRow(rawValue: indexPath.row) else { return UITableViewCell() }
             switch row {
+            case .cloudSync:
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsValueCell.reuseId, for: indexPath) as! SettingsValueCell
+                let status = WebDAVSyncManager.shared.isConfigured
+                    ? "WebDAV 已配"
+                    : (ICloudKVSyncManager.shared.isEnabled ? "iCloud 已开" : "去配置")
+                cell.configure(
+                    symbol: "icloud.and.arrow.up",
+                    badgeColor: SettingsPalette.cobalt,
+                    title: "云同步与下载策略",
+                    subtitle: "WebDAV 双向备份、iCloud 轻量同步、仅 Wi-Fi 下载与时效通知",
+                    value: status,
+                    showsDisclosure: true
+                )
+                return cell
             case .networkHealthCheck:
                 let cell = tableView.dequeueReusableCell(withIdentifier: SettingsValueCell.reuseId, for: indexPath) as! SettingsValueCell
                 cell.configure(
@@ -1060,6 +1076,19 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     value: coreBridgeSummary,
                     showsDisclosure: false,
                     selectable: false
+                )
+            case .crashDiagnostics:
+                let unread = CrashDiagnosticsManager.shared.unreadCrashCount
+                let total = CrashDiagnosticsManager.shared.allReports().count
+                cell.configure(
+                    symbol: "waveform.path.ecg",
+                    badgeColor: unread > 0 ? SettingsPalette.rose : SettingsPalette.emerald,
+                    title: "崩溃日志与运行诊断",
+                    subtitle: "查看高内存配额、证书权限状态与自动捕获的闪退堆栈",
+                    value: unread > 0 ? "\(unread) 条新闪退" : (total > 0 ? "\(total) 条记录" : "运行稳定"),
+                    showsDisclosure: true,
+                    selectable: true,
+                    tabularValue: true
                 )
             case .resetCoreConnection:
                 cell.configure(
@@ -1166,6 +1195,8 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         case .storageAndNetwork:
             guard let row = StorageNetworkRow(rawValue: indexPath.row) else { return }
             switch row {
+            case .cloudSync:
+                navigationController?.pushViewController(CloudSyncSettingsViewController(store: store), animated: true)
             case .networkHealthCheck:
                 navigationController?.pushViewController(NetworkHealthCheckViewController(), animated: true)
             case .autoSyncToggle:
@@ -1185,6 +1216,8 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         case .about:
             guard let row = AboutRow(rawValue: indexPath.row) else { return }
             switch row {
+            case .crashDiagnostics:
+                navigationController?.pushViewController(CrashDiagnosticsViewController(), animated: true)
             case .resetCoreConnection:
                 resetCoreConnection()
             case .clearImageCache:

@@ -529,6 +529,15 @@ final class MainShellController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if view.bounds.width > 0 {
+            updateAdaptiveLayout(force: false)
+            if isFloatingVideoVisible {
+                floatingMiniVideoView.positionInDefaultCorner(
+                    in: view,
+                    sidebarInset: isRegularLayout == true && !isSidebarEffectivelyCollapsed ? Self.sidebarWidth : 0
+                )
+            }
+        }
         let clearance = compactTabBarClearance
         if abs(clearance - lastReportedClearance) > 0.5 {
             lastReportedClearance = clearance
@@ -1301,7 +1310,9 @@ final class MainShellController: UIViewController {
     // MARK: - Adaptive Compact / Regular Switching
 
     private func updateAdaptiveLayout(force: Bool) {
-        let shouldBeRegular = traitCollection.horizontalSizeClass == .regular
+        let width = view.bounds.width
+        let supportsWideSplit = width <= 0 || width >= 680
+        let shouldBeRegular = traitCollection.horizontalSizeClass == .regular && supportsWideSplit
         if !force, isRegularLayout == shouldBeRegular {
             return
         }

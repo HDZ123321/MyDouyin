@@ -1,3 +1,4 @@
+import CoreSpotlight
 import UIKit
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -26,6 +27,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
 
         let store = AppStore.shared
+        CrashDiagnosticsManager.shared.install()
+        CustomFontLibrary.shared.registerAllInstalledFonts()
+        ICloudKVSyncManager.shared.installIfEnabled()
+        DownloadPolicyAndNotifyManager.shared.startMonitoringIfNeeded()
         AudioPlaybackManager.shared.install()
         store.bootstrapCore()
         let router = AppRouter(store: store)
@@ -64,17 +69,60 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
 
         applyLaunchArgumentsIfPresent(store: store, router: router, shell: shell, window: window)
-        if let requestedModeRaw = connectionOptions.userActivities.first?.userInfo?["mode"] as? String {
-            let requestedMode = ModeID(rawValue: requestedModeRaw)
-            if store.isInstalled(requestedMode) {
-                store.selectMode(requestedMode)
-                shell.selectTab(.discover, triggerReselectAction: false)
+        for activity in connectionOptions.userActivities {
+            if handleUserActivity(activity, store: store, router: router, shell: shell) {
+                break
             }
         }
         if let incomingURL = connectionOptions.urlContexts.first?.url {
             _ = router.handleIncomingURL(incomingURL)
         }
         presentAppLockIfNeeded()
+        if CrashDiagnosticsManager.shared.unreadCrashCount > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak shell] in
+                guard let shell else { return }
+                ToastPresenter.show("检测到上次异常闪退，可在「设置 → 崩溃日志与运行诊断」查看堆栈", in: shell, isError: true)
+            }
+        }
+    }
+
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        guard let router, let shell = window?.rootViewController as? MainShellController else { return }
+        _ = handleUserActivity(userActivity, store: AppStore.shared, router: router, shell: shell)
+    }
+
+    @discardableResult
+    private func handleUserActivity(
+        _ activity: NSUserActivity,
+        store: AppStore,
+        router: AppRouter,
+        shell: MainShellController
+    ) -> Bool {
+        if activity.activityType == CSSearchableItemActionType,
+           let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+           let card = SpotlightIndexManager.shared.card(forSpotlightIdentifier: identifier) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                router.openCard(card, from: shell)
+            }
+            return true
+        }
+        if activity.activityType == SpotlightIndexManager.openMediaActivityType,
+           let identifier = activity.userInfo?["spotlightId"] as? String,
+           let card = SpotlightIndexManager.shared.card(forSpotlightIdentifier: identifier) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                router.openCard(card, from: shell)
+            }
+            return true
+        }
+        if let requestedModeRaw = activity.userInfo?["mode"] as? String {
+            let requestedMode = ModeID(rawValue: requestedModeRaw)
+            if store.isInstalled(requestedMode) {
+                store.selectMode(requestedMode)
+                shell.selectTab(.discover, triggerReselectAction: false)
+                return true
+            }
+        }
+        return false
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
@@ -163,6 +211,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             shell.showClipboardBanner(for: link)
         }
         AutoSyncCoordinator.shared.triggerIfDue(store: AppStore.shared, force: false)
+        WebDAVSyncManager.shared.syncIfAutoEnabled(store: AppStore.shared)
     }
 
     /// Supports deterministic preview / screenshot launches (`-appearance light|dark -screen <name>`).

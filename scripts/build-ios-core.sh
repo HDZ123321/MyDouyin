@@ -8,9 +8,10 @@
 # Usage:
 #   ./scripts/build-ios-core.sh [--out DIR] [--slice device|simulator|maccatalyst]... [--copy-to DIR]
 #
-# device is iphoneos/arm64 (ios-arm64), simulator is iphonesimulator/arm64
-# (ios-arm64-simulator), maccatalyst is the macOS SDK's iOS-on-Mac arm64
-# (ios-arm64-maccatalyst); all three by default. The framework is written to
+# device is iphoneos/arm64 (ios-arm64), simulator builds iphonesimulator for the
+# host architecture (ios-arm64-simulator on Apple Silicon, ios-x86_64-simulator
+# on Intel Macs; use simulator-arm64 / simulator-x86_64 to pin explicitly),
+# maccatalyst is the macOS SDK's iOS-on-Mac arm64 (ios-arm64-maccatalyst).
 # DIR/MyDouyinCore.xcframework (default build.noindex/ios-core); --copy-to
 # also copies it into that directory (e.g. ios/Frameworks).
 #
@@ -87,26 +88,40 @@ module MyDouyinCore {
 }
 EOF
 
+HOST_ARCH="$(uname -m)"
 XCF_ARGS=()
 WANT_IDS=()
 for slice in "${SLICES[@]}"; do
+	goarch=arm64
+	clang_arch=arm64
 	case "$slice" in
 	device) sdk=iphoneos; id=ios-arm64 ;;
-	simulator) sdk=iphonesimulator; id=ios-arm64-simulator ;;
+	simulator)
+		sdk=iphonesimulator
+		if [[ "$HOST_ARCH" == "x86_64" ]]; then
+			goarch=amd64
+			clang_arch=x86_64
+			id=ios-x86_64-simulator
+		else
+			id=ios-arm64-simulator
+		fi
+		;;
+	simulator-arm64) sdk=iphonesimulator; id=ios-arm64-simulator ;;
+	simulator-x86_64) sdk=iphonesimulator; goarch=amd64; clang_arch=x86_64; id=ios-x86_64-simulator ;;
 	maccatalyst) sdk=macosx; id=ios-arm64-maccatalyst ;;
-	*) echo "unsupported slice $slice (device, simulator or maccatalyst)" >&2; exit 2 ;;
+	*) echo "unsupported slice $slice (device, simulator, simulator-arm64, simulator-x86_64 or maccatalyst)" >&2; exit 2 ;;
 	esac
 	dir="$OUT/$slice"
 	lib="$dir/libmydouyin_core.a"
 	sysroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
 	case "$slice" in
 	device) flags="-arch arm64 -isysroot $sysroot -miphoneos-version-min=$MIN_IOS" ;;
-	simulator) flags="-arch arm64 -isysroot $sysroot -mios-simulator-version-min=$MIN_IOS" ;;
+	simulator|simulator-arm64|simulator-x86_64) flags="-arch $clang_arch -isysroot $sysroot -mios-simulator-version-min=$MIN_IOS" ;;
 	maccatalyst) flags="-target arm64-apple-ios$MIN_IOS-macabi -isysroot $sysroot -iframework $sysroot/System/iOSSupport/System/Library/Frameworks" ;;
 	esac
 	mkdir -p "$dir"
-	echo "==> $slice ($sdk/arm64, iOS $MIN_IOS)"
-	CGO_ENABLED=1 GOOS=ios GOARCH=arm64 \
+	echo "==> $slice ($sdk/$clang_arch, GOARCH=$goarch, iOS $MIN_IOS)"
+	CGO_ENABLED=1 GOOS=ios GOARCH="$goarch" \
 		CC="$(xcrun --sdk "$sdk" --find clang)" CXX="$(xcrun --sdk "$sdk" --find clang++)" \
 		CGO_CFLAGS="$flags" CGO_CXXFLAGS="$flags" CGO_LDFLAGS="$flags" \
 		"$GO" build -trimpath -buildmode=c-archive -ldflags "-s -w" -o "$lib" ./cmd/ioscore

@@ -327,6 +327,8 @@ final class PlaybackEngine: NSObject {
         self.rate = PlaybackMath.clampedRate(store.settings.defaultSpeed)
         super.init()
         player.automaticallyWaitsToMinimizeStalling = true
+        player.allowsExternalPlayback = true
+        player.usesExternalPlaybackWhileExternalScreenIsActive = true
         videoView.playerLayer.player = player
         videoView.playerLayer.videoGravity = .resizeAspect
         observations = [
@@ -631,6 +633,8 @@ final class PlaybackEngine: NSObject {
             // Let AVPlayer manage its own live buffer window (matching macOS live_darwin.go).
             // Forcing a large forward buffer fights short-fragment (400ms) FLV-fMP4 playlists.
             item.preferredForwardBufferDuration = 0
+            item.automaticallyPreservesTimeOffsetFromLive = true
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
         } else {
             item.preferredForwardBufferDuration = isShortForm ? 3.0 : 20.0
         }
@@ -1226,11 +1230,22 @@ final class PlaybackEngine: NSObject {
         player.volume = PlaybackMath.playerVolume(gain: session.volumeGain, loudnessNorm: store.settings.loudnessNorm, isLive: session.card.isLive)
     }
 
-    /// Starts or stops picture in picture; false when this device cannot do it or PiP is disabled.
+    var isPictureInPictureActive: Bool {
+        pip?.isPictureInPictureActive == true
+    }
+
+    var isPictureInPicturePossible: Bool {
+        pip?.isPictureInPicturePossible == true || AVPictureInPictureController.isPictureInPictureSupported()
+    }
+
+    /// Starts or stops picture in picture; false when this device cannot do it or PiP is unavailable.
     @discardableResult
     func togglePictureInPicture() -> Bool {
-        if allowsAutomaticPiP, pip == nil {
-            syncPictureInPicture()
+        if pip == nil, AVPictureInPictureController.isPictureInPictureSupported() {
+            let controller = AVPictureInPictureController(playerLayer: videoView.playerLayer)
+            controller?.delegate = self
+            controller?.canStartPictureInPictureAutomaticallyFromInline = allowsAutomaticPiP
+            pip = controller
         }
         guard let pip, pip.isPictureInPicturePossible || pip.isPictureInPictureActive else { return false }
         if pip.isPictureInPictureActive { pip.stopPictureInPicture() } else { pip.startPictureInPicture() }

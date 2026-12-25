@@ -143,7 +143,7 @@ final class ShortFeedViewController: UIViewController {
     private var kind: SwipeFeedKind
     private var pages: [PageItem] = []
     private var poolEntries: [FeedPoolEntry] = []
-    private var currentIndex: Int = 0
+    var currentIndex: Int = 0
     private var needsScrollToCurrentPage = true
     private var lastAppliedOverlayInsets: OverlayInsets?
 
@@ -211,7 +211,7 @@ final class ShortFeedViewController: UIViewController {
     private var elapsedByIndex: [Int: Int] = [:]
 
     // Playback: 3-slot warm ring pool keeping [index - 1, index, index + 1] resident.
-    private lazy var pool: FeedPlayerPool = {
+    lazy var pool: FeedPlayerPool = {
         let pool = FeedPlayerPool(store: store)
         pool.onActiveStateChange = { [weak self] index, state in
             self?.playbackStateChanged(index: index, state: state)
@@ -305,6 +305,7 @@ final class ShortFeedViewController: UIViewController {
             UIKeyCommand(title: "开关弹幕", action: #selector(handleKeyToggleDanmaku), input: "d", modifierFlags: []),
             UIKeyCommand(title: "自动连播下一条", action: #selector(handleKeyToggleAutoAdvance), input: "a", modifierFlags: []),
             UIKeyCommand(title: "保存原画到相册", action: #selector(handleKeySaveCurrentMedia), input: "s", modifierFlags: []),
+            UIKeyCommand(title: "系统画中画 (PiP)", action: #selector(handleKeyTogglePiP), input: "p", modifierFlags: []),
             UIKeyCommand(title: "降低倍速", action: #selector(handleKeySpeedDown), input: "[", modifierFlags: []),
             UIKeyCommand(title: "提高倍速", action: #selector(handleKeySpeedUp), input: "]", modifierFlags: []),
             UIKeyCommand(title: "关闭 / 返回", action: #selector(handleKeyEscape), input: UIKeyCommand.inputEscape, modifierFlags: []),

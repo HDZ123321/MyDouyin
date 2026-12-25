@@ -39,6 +39,13 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>dev.margbug.mydouyin.openWindow</string>
+		<string>dev.margbug.mydouyin.openMedia</string>
+		<string>dev.margbug.mydouyin.resumeWatching</string>
+		<string>dev.margbug.mydouyin.openComicShelf</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
