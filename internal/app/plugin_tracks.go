@@ -246,11 +246,11 @@ func pluginSubtitleMatchesLang(tr plugin.SubtitleTrack, preferredLang string) bo
 	}
 }
 
-// pluginIsEmby reports MyEmby, whose own 默认字幕语言 picks the subtitle: it
-// marks that track Default, or none where the user wants none (#1363). For any
-// other plugin pluginPickInitialSubtitle picks.
-func pluginIsEmby(p *pluginApp) bool {
-	return p != nil && p.id == "emby"
+// pluginOwnsSubtitleDefault reports plugins (MyEmby, MyJellyfin) whose own
+// 默认字幕语言 picks the subtitle: it marks that track Default, or none where
+// the user wants none (#1363). For any other plugin pluginPickInitialSubtitle picks.
+func pluginOwnsSubtitleDefault(p *pluginApp) bool {
+	return p != nil && (p.id == "emby" || p.id == "jellyfin")
 }
 
 // pluginSubtitleLang is a track's language as its tag has it, "" if unknown,
@@ -321,11 +321,11 @@ func pluginFindEmbeddedSubtitle(subs []media.SubtitleTrack, tr plugin.SubtitleTr
 }
 
 // pluginFallBackToEmbedded shows the embedded track of the same language in
-// place of an Emby server track that loaded empty, as those of a .strm file
-// do (#1363). The server track stays the one chosen, so a line without
+// place of an Emby/Jellyfin server track that loaded empty, as those of a .strm
+// file do (#1363). The server track stays the one chosen, so a line without
 // embedded tracks and back finds it again.
 func pluginFallBackToEmbedded(p *pluginApp, pl *pluginPlayer) {
-	if !pluginIsEmby(p) || pl.embedSubNum != 0 || pl.subIdx < 0 || pl.subIdx >= len(pl.subTracks) || pl.subLoading || len(pl.subCues) > 0 {
+	if !pluginOwnsSubtitleDefault(p) || pl.embedSubNum != 0 || pl.subIdx < 0 || pl.subIdx >= len(pl.subTracks) || pl.subLoading || len(pl.subCues) > 0 {
 		return
 	}
 	tr := pl.subTracks[pl.subIdx]
@@ -429,7 +429,7 @@ func (a *app) pluginInitStreamTracks(p *pluginApp, pl *pluginPlayer, stream plug
 	case kept:
 	case !a.subtitlesOff && !a.aiSub.on:
 		idx := pluginPickInitialSubtitle(pl.subTracks, a.preferredSubtitleLang())
-		if pluginIsEmby(p) {
+		if pluginOwnsSubtitleDefault(p) {
 			idx = slices.IndexFunc(pl.subTracks, func(tr plugin.SubtitleTrack) bool { return tr.Default && strings.TrimSpace(tr.URL) != "" })
 		}
 		if idx >= 0 {
@@ -470,10 +470,10 @@ func (a *app) pluginSyncMKVTracks(p *pluginApp, pl *pluginPlayer) {
 	}
 	pluginFallBackToEmbedded(p, pl)
 	// Tracks listed with none picked: the user's 默认字幕语言 has none among them.
-	left := pluginIsEmby(p) && len(pl.subTracks) > 0
+	left := pluginOwnsSubtitleDefault(p) && len(pl.subTracks) > 0
 	if len(subs) > 0 && !left && pl.subIdx < 0 && !pl.subOff && !a.subtitlesOff && !a.aiSub.on && !pl.embedSubAuto {
 		pl.embedSubAuto = true
-		lang := pluginFirstNonEmpty(pl.stream.SubtitleLang, a.preferredSubtitleLang()) // MyEmby has its own 默认字幕语言
+		lang := pluginFirstNonEmpty(pl.stream.SubtitleLang, a.preferredSubtitleLang()) // MyEmby / MyJellyfin have their own 默认字幕语言
 		if pick := pickEmbeddedSubtitle(subs, lang); pick != 0 && pl.embedSubNum == 0 {
 			pl.embedSubNum = pick
 		}
@@ -713,7 +713,7 @@ func (a *app) pluginSelectMKVAudioTrack(p *pluginApp, pl *pluginPlayer, trackNum
 	pl.wantMKVAudioNum = trackNum
 	gen := pl.loadGen
 
-	urlKind := pl.stream.URLKind
+	urlKind, transcoded := pl.stream.URLKind, pl.stream.Transcoded
 	isAudioCard := pl.isAudioCard()
 	headers := pl.stream.Headers
 	var mc *http.Client
@@ -728,6 +728,7 @@ func (a *app) pluginSelectMKVAudioTrack(p *pluginApp, pl *pluginPlayer, trackNum
 			Client:     mc,
 			FilterAds:  !isAudioCard,
 			AudioTrack: trackNum,
+			OneReader:  transcoded,
 		}
 		mediaPlayers, err := a.openPluginResolvedStream(ctx, rawURL, urlKind, false, isAudioCard, opts, native)
 		a.post(func() {
@@ -799,7 +800,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 
 	go func() {
 		rawURL := strings.TrimSpace(tr.StreamURL)
-		urlKind := pluginAudioURLKind(rawURL, fallbackKind)
+		urlKind, transcoded := pluginAudioURLKind(rawURL, fallbackKind), tr.Transcoded
 		var resolvedStream *plugin.ResolvedStream
 		var err error
 
@@ -814,7 +815,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 					err = rerr
 				} else {
 					resolvedStream = &st
-					rawURL = strings.TrimSpace(st.StreamURL)
+					rawURL, transcoded = strings.TrimSpace(st.StreamURL), st.Transcoded
 					urlKind = pluginFirstNonEmpty(st.URLKind, pluginAudioURLKind(rawURL, fallbackKind))
 					if len(st.Headers) > 0 {
 						headers = st.Headers
@@ -832,6 +833,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 					Headers:   headers,
 					Client:    mc,
 					FilterAds: !isAudioCard,
+					OneReader: transcoded,
 				}
 				mediaPlayers, err = a.openPluginResolvedStream(ctx, rawURL, urlKind, false, isAudioCard, opts, native)
 			}
@@ -857,7 +859,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 			pl.watch = pictureWatch{}
 			pl.errMsg = ""
 			pl.finished = false
-			pl.stream.StreamURL = rawURL
+			pl.stream.StreamURL, pl.stream.Transcoded = rawURL, transcoded
 			if urlKind != "" {
 				pl.stream.URLKind = urlKind
 			}

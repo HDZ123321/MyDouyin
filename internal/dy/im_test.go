@@ -26,6 +26,7 @@ import (
 // messages: whose, Douyin's tips with their templates filled, text, and
 // something else as a placeholder; the user's own sec_uid tells theirs.
 func TestChatDecode(t *testing.T) {
+	t.Parallel()
 	person := func(uid uint64, sec string) []byte { return pb(nil).uint(1, uid).str(5, sec) }
 	info := pb(nil).str(1, "0:1:1:2").bytes(6, pb(nil).bytes(1, person(1, "me")).bytes(1, person(2, "them")))
 	msg := func(kind, from uint64, content string, ms uint64) []byte {
@@ -82,6 +83,7 @@ func TestChatDecode(t *testing.T) {
 }
 
 func TestChatStickerDecode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		content string
@@ -109,6 +111,7 @@ func TestChatStickerDecode(t *testing.T) {
 // A definition is the smallest H.264 mp4 of it, which has the sound: never
 // the dash gear beside it, the picture alone, however small.
 func TestPlayURLQualities(t *testing.T) {
+	t.Parallel()
 	type gear = struct {
 		Name   string `json:"gear_name"`
 		H265   int    `json:"is_h265"`
@@ -135,6 +138,7 @@ func TestPlayURLQualities(t *testing.T) {
 }
 
 func TestPlayURLSupports8K4KAnd2K(t *testing.T) {
+	t.Parallel()
 	type gear = struct {
 		Name   string `json:"gear_name"`
 		H265   int    `json:"is_h265"`
@@ -183,6 +187,7 @@ func TestPlayURLSupports8K4KAnd2K(t *testing.T) {
 }
 
 func TestPlayURLAndVideosKeepDirectCDNBackupURLsAndLiveFetchedAt(t *testing.T) {
+	t.Parallel()
 	a := aweme{
 		ID:   "7500001",
 		Desc: "弱网备选CDN",
@@ -326,6 +331,7 @@ func fakeIMClient(t *testing.T, spotlight string, names map[string]string, group
 // its peer's name and picture (#134), and a group chat's messages who sent
 // them; the group keeps its own name.
 func TestChatNamesLongInbox(t *testing.T) {
+	t.Parallel()
 	names := map[string]string{}
 	var chats []Chat
 	for i := range 90 {
@@ -353,6 +359,7 @@ func TestChatNamesLongInbox(t *testing.T) {
 // nickname, for the peer and for who sent a group's messages, and keep the
 // nickname (#830).
 func TestChatNamesPreferRemark(t *testing.T) {
+	t.Parallel()
 	chats := []Chat{
 		{Peer: User{ID: "wang"}},
 		{Peer: User{ID: "li"}},
@@ -378,6 +385,7 @@ func TestChatNamesPreferRemark(t *testing.T) {
 // user's own are theirs by their sec_uid, as a group's first page of
 // members may leave the user out.
 func TestGroupChatDecode(t *testing.T) {
+	t.Parallel()
 	msg := func(sec string, text string, ms uint64) []byte {
 		return pb(nil).uint(6, 7).uint(7, 9).str(8, `{"text":"`+text+`"}`).uint(10, ms).str(14, sec)
 	}
@@ -396,6 +404,7 @@ func TestGroupChatDecode(t *testing.T) {
 }
 
 func TestChatDecodeMetadata(t *testing.T) {
+	t.Parallel()
 	single := pb(nil).str(1, "single").uint(2, 42).str(4, "single-ticket").uint(9, 1)
 	group := groupConv(77, "Group", "", true, nil)
 	groupWithMetadata := pb(slices.Clone(group)).str(4, "group-ticket").uint(9, 2)
@@ -465,6 +474,7 @@ func (w *imTestWeb) Eval(_ context.Context, js string) ([]byte, error) {
 }
 
 func TestDirectMessageWebIdentity(t *testing.T) {
+	t.Parallel()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is needed to execute the WebView script")
@@ -500,7 +510,7 @@ const identity = {instance: () => ({getIdentitySecurityToken: async (options, fo
 const proto = {Request:{decode:()=>({headers:{},device_id:'0'}), encode:m=>({finish:()=>m})}};
 const req = id => id === 'identity' ? {identity} : {proto};
 req.m = {identity:'getIdentitySecurityTokenRequest', proto:'SendMessageRequestBody='};
-const window = {webpackChunkdouyin_web:{push:args=>args[2](req)}, bdms:{},
+const window = {webpackChunkdouyin_web:{push:args=>args[2](req)}, bdms:{}, DTraitSDK:{},
   ucSecureConsumerSDK:{getStatus:()=>({state:ready?'ready':'starting'})}};
 class XMLHttpRequest {
   open() {} setRequestHeader() {} getResponseHeader() {}
@@ -521,6 +531,62 @@ setTimeout(()=>{ready=true},10);
 	cmd.Stdin = strings.NewReader(script)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("IM WebView: %v: %s", err, out)
+	}
+}
+
+type slowSharePage struct {
+	imTestWeb
+	started chan struct{}
+}
+
+func (w *slowSharePage) Load(ctx context.Context, url string, layout bool) error {
+	if url == LoginURL {
+		return nil
+	}
+	close(w.started)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(200 * time.Millisecond):
+		return nil
+	}
+}
+
+func TestPrepareDMOnlyWarmsCurrentLogin(t *testing.T) {
+	w := &fakeWeb{}
+	c := &Client{web: w}
+	c.login.Store(&login{cookie: "sessionid=test"})
+	c.PrepareDM(Chat{})
+	if len(w.loads) != 0 {
+		t.Fatal("prepared a different session's chat")
+	}
+	c.PrepareDM(Chat{ownerSession: imSession(c.cookies())})
+	if len(w.loads) != 1 || w.loads[0] != (loadCall{url: LoginURL}) || len(w.scripts) != 0 {
+		t.Fatal("expected only a hidden page navigation")
+	}
+}
+
+func TestDirectMessagePreemptsSharePreload(t *testing.T) {
+	w := &slowSharePage{started: make(chan struct{})}
+	w.cookies = []Cookie{{Name: "sessionid", Value: "test"}}
+	w.send = func([]byte) (imSendReply, error) {
+		return imSendReply{HTTP: 200, Body: pb(nil).bytes(6, pb(nil).bytes(100, pb(nil).uint(1, 42)))}, nil
+	}
+	c := &Client{web: w, configDir: t.TempDir()}
+	c.login.Store(&login{cookie: "sessionid=test"})
+	ch := Chat{ID: "chat", ShortID: 1, ownerSession: imSession(c.cookies())}
+	done := make(chan error, 1)
+	go func() { done <- c.PrepareShare(Video{ID: "1"}) }()
+	select {
+	case <-w.started:
+	case <-done:
+		t.Fatal("share preload did not start")
+	}
+	start := time.Now()
+	_, err := c.SendDirectMessage(ch, "你好")
+	t.Logf("send %v", time.Since(start))
+	if loadErr := <-done; !errors.Is(loadErr, context.Canceled) || err != nil {
+		t.Fatalf("expected preload cancellation and confirmed send: load=%v send=%v", loadErr, err)
 	}
 }
 
@@ -699,11 +765,37 @@ func TestSendDirectMessage(t *testing.T) {
 	}
 }
 
+func TestShareFriendsLooksUpGroupsWhileUsersLoad(t *testing.T) {
+	t.Parallel()
+	c := fakeIMClient(t, `{"mix_recent_share_users":[{"sec_uid":"u"},{"conv_id":"77"}]}`,
+		map[string]string{"u": "小明"}, map[uint64][]byte{77: groupConv(77, "同学群", "", true, nil)})
+	transport := c.http.Transport
+	group := make(chan struct{})
+	c.http.Transport = funcRT(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/aweme/v1/web/im/user/info/":
+			select {
+			case <-group:
+			case <-time.After(time.Second):
+				return nil, errors.New("group lookup blocked behind user lookup")
+			}
+		case "/v2/conversation/get_info_list":
+			close(group)
+		}
+		return transport.RoundTrip(r)
+	})
+	got, err := c.ShareFriends()
+	if err != nil || len(got) != 2 || got[0].Name != "小明" || got[1].Name != "同学群" {
+		t.Fatalf("share list = %v, error type %T", got, err)
+	}
+}
+
 // Whom 分享 offers comes as Douyin's own panel lists them: those shared to
 // lately, group chats among them, and those it sorts first, then mutual
 // follows, then the rest followed, then others; not whom the panel hides,
 // blocked ones, groups the user left, nor banned ones (#134).
 func TestShareFriendsListsAsDouyinPanel(t *testing.T) {
+	t.Parallel()
 	spotlight := `{"status_code":0,
 		"remove_share_panel_info":[{"sec_uid":"hidden"},{"conv_id":"66"}],
 		"mix_recent_share_users":[{"sec_uid":"recent","conv_id":"c1"},{"conv_id":"77"},{"sec_uid":"hidden"},{"conv_id":"66"}],
@@ -742,6 +834,7 @@ func TestShareFriendsListsAsDouyinPanel(t *testing.T) {
 // followings and from im/user/info alike, keeping the nickname to search
 // and @ by (#830).
 func TestShareFriendsPreferRemark(t *testing.T) {
+	t.Parallel()
 	spotlight := `{"status_code":0,
 		"mix_recent_share_users":[{"sec_uid":"recent","conv_id":"c1"}],
 		"followings":[
@@ -762,6 +855,7 @@ func TestShareFriendsPreferRemark(t *testing.T) {
 }
 
 func TestShareFriendsPreservesUID(t *testing.T) {
+	t.Parallel()
 	spotlight := `{"status_code":0,
 		"mix_recent_share_users":[{"sec_uid":"recent","conv_id":"c1"}],
 		"followings":[
@@ -779,6 +873,7 @@ func TestShareFriendsPreservesUID(t *testing.T) {
 }
 
 func TestChatExtraCardDecoding(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind    uint64
 		content string
@@ -809,6 +904,7 @@ func TestChatExtraCardDecoding(t *testing.T) {
 }
 
 func TestChatCoverURL(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []uint64{27, 30} {
 		ch, err := chat(pb(nil).bytes(2, pb(nil).uint(6, kind).str(8, `{"cover_url":"https://img.example.com/c.jpg"}`)), "me")
 		if err != nil || len(ch.Msgs) != 1 {
@@ -821,6 +917,7 @@ func TestChatCoverURL(t *testing.T) {
 }
 
 func TestChatEmptyPlaceholder(t *testing.T) {
+	t.Parallel()
 	raw := pb(nil).
 		bytes(2, pb(nil).uint(6, 40001).str(8, `{"tips":"提示"}`)).
 		bytes(2, pb(nil).uint(6, 40001).str(8, `{}`)).

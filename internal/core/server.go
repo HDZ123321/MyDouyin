@@ -141,6 +141,7 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/modes/{mode}/comic/prompts", c.comicPrompts)
 	mode("POST /api/v1/modes/{mode}/comic/prompts/{id}", c.comicRespondPrompt)
 	mode("POST /api/v1/fanqie/progress", c.fqProgress)
+	h("POST /api/v1/fanqie/books", c.fqImportBook) // takes the lock itself, once the file is in
 	mode("GET /api/v1/fanqie/audio/tones", c.fqAudioTones)
 	mode("GET /api/v1/fanqie/audio/play", c.fqAudioPlay)
 	mode("POST /api/v1/fanqie/audio/stream", c.fqAudioStream)
@@ -214,6 +215,9 @@ func (c *Core) handle(fn endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get(photosHeader) == "1" {
 			r = r.WithContext(context.WithValue(r.Context(), photosKey{}, true))
+		}
+		if r.Header.Get(tvboxHeader) == "1" {
+			r = r.WithContext(context.WithValue(r.Context(), tvboxClientKey{}, true))
 		}
 		v, err := fn(r)
 		if err != nil {
@@ -339,8 +343,12 @@ func (c *Core) feed(r *http.Request) (any, error) {
 		return FeedPage{Items: []MediaCard{}}, nil
 	}
 	p, err := a.Feed(r.Context(), fq)
+	account := ""
+	if ho, ok := a.(historyOwner); ok {
+		account = ho.HistoryAccount()
+	}
 	if isHistory {
-		p.Items = c.hidden.visibleCards(p.Items, c.env.hub)
+		p.Items = c.hidden.visibleCards(p.Items, c.env.hub, account)
 	}
 	if len(p.Shelves) > 0 {
 		var shown []Shelf
@@ -349,7 +357,7 @@ func (c *Core) feed(r *http.Request) (any, error) {
 				if incognito {
 					continue
 				}
-				sh.Items = c.hidden.visibleCards(sh.Items, c.env.hub)
+				sh.Items = c.hidden.visibleCards(sh.Items, c.env.hub, account)
 			}
 			shown = append(shown, sh)
 		}
@@ -1054,10 +1062,17 @@ const historyLimit = 500
 
 // historyResponse is GET /hub/history: the newest records, of ?mode= alone
 // when asked, and Modes, every platform that has a record, past the limit
-// too, for 观看记录's filter (#1117).
+// too, for 观看记录's filter (#1117). Failed are the platforms whose own history
+// could not be read, which leaves only this device's records of them (#1515).
 type historyResponse struct {
-	Items []MediaCard `json:"items"`
-	Modes []Mode      `json:"modes"`
+	Items  []MediaCard      `json:"items"`
+	Modes  []Mode           `json:"modes"`
+	Failed []historyFailure `json:"failed,omitempty"`
+}
+
+type historyFailure struct {
+	Mode    Mode   `json:"mode"`
+	Message string `json:"message"`
 }
 
 func (c *Core) history(r *http.Request) (any, error) {
@@ -1065,7 +1080,7 @@ func (c *Core) history(r *http.Request) (any, error) {
 	if limit <= 0 {
 		limit = historyLimit
 	}
-	items := c.mergedHistory(r.Context())
+	items, failed := c.mergedHistory(r.Context())
 	modes := []Mode{}
 	for _, it := range items {
 		if m := Mode(it.Source); !slices.Contains(modes, m) {
@@ -1086,41 +1101,52 @@ func (c *Core) history(r *http.Request) (any, error) {
 	for _, it := range items {
 		cards = append(cards, c.itemCard(it))
 	}
-	return historyResponse{cards, modes}, nil
+	return historyResponse{cards, modes, failed}, nil
 }
 
 // mergedHistory is the hub's log with the sites' histories of the modes
-// already built, as the desktop's hub page shows it, less what the TV
+// built or signed in, as the desktop's hub page shows it, less what the TV
 // deleted and desktop-only sources outside the TV's Mode set.
-func (c *Core) mergedHistory(ctx context.Context) []hub.Item {
+func (c *Core) mergedHistory(ctx context.Context) ([]hub.Item, []historyFailure) {
 	all := c.allModes()
 	var ps []hub.Provider
+	var asked []*recentProvider
 	for _, m := range all {
-		if l := c.lazyModeOf(m); l != nil {
-			if a := l.loaded(); a != nil {
-				ps = append(ps, recentProvider{m: m, a: a})
-			}
+		if a := c.signInMode(m); a != nil {
+			p := &recentProvider{m: m, a: a}
+			ps, asked = append(ps, p), append(asked, p)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	server, _ := hub.RecentAll(ctx, ps)
+	var failed []historyFailure
+	for _, p := range asked {
+		if p.err != nil {
+			log.Printf("core: %s's own history: %v", p.m, p.err)
+			failed = append(failed, historyFailure{p.m, asError(p.err).Message})
+		}
+	}
 	items := c.hidden.filter(c.env.hub.Visible(hub.Merge(c.env.hub.Recent(0), server)))
 	return slices.DeleteFunc(items, func(it hub.Item) bool {
 		m, ok := parseModeIn(string(it.Source), all)
 		// The desktop's custom book sources (src:<source>:<book>) have no TV reader.
 		return !ok || m == ModeFanqie && strings.HasPrefix(it.ID, "src:") || m == ModeLive && isDesktopLiveInput(it.ID)
-	})
+	}), failed
 }
 
 type recentProvider struct {
-	m Mode
-	a adapter
+	m   Mode
+	a   adapter
+	err error // Recent's, read once hub.RecentAll is back
 }
 
-func (p recentProvider) Source() hub.Source                             { return hubSource(p.m) }
-func (p recentProvider) Recent(ctx context.Context) ([]hub.Item, error) { return p.a.Recent(ctx) }
-func (p recentProvider) Search(context.Context, string) ([]hub.Item, error) {
+func (p *recentProvider) Source() hub.Source { return hubSource(p.m) }
+func (p *recentProvider) Recent(ctx context.Context) (items []hub.Item, err error) {
+	items, p.err = p.a.Recent(ctx)
+	return items, p.err
+}
+func (p *recentProvider) Search(context.Context, string) ([]hub.Item, error) {
 	return nil, nil
 }
 
@@ -1198,7 +1224,8 @@ func (c *Core) deleteHistory(r *http.Request) (any, error) {
 		}
 		c.env.hub.Clear(hubSource(m))
 	default:
-		c.hidden.hide(hub.Item{Source: hub.Source(src), ID: id}.Key())
+		key := hub.Item{Source: hub.Source(src), ID: id}.Key()
+		c.hidden.hide(key)
 		if m, ok := c.parseMode(src); ok {
 			var a adapter
 			if l := c.lazyModeOf(m); l != nil {
@@ -1206,6 +1233,11 @@ func (c *Core) deleteHistory(r *http.Request) (any, error) {
 			}
 			if a == nil && m == ModeHongguo {
 				a, _ = c.modeLocked(m)
+			}
+			if ho, ok := a.(historyOwner); ok {
+				if account := ho.HistoryAccount(); account != "" {
+					c.hidden.hide(accountKey(key, account))
+				}
 			}
 			if hr, ok := a.(historyRemover); ok {
 				_ = hr.RemoveHistory(id)
@@ -1461,5 +1493,6 @@ func (c *Core) nativeProxy(r *http.Request) (any, error) {
 	if err := netproxy.SetRuntimeSystemProxy(body.ProxyURL); err != nil {
 		return nil, errBadRequest(err.Error())
 	}
+	c.plugins.NetworkChanged()
 	return map[string]bool{"ok": true}, nil
 }

@@ -83,8 +83,12 @@ type Settings struct {
 	HongguoResolution int    `json:"hongguoResolution"`
 	// YouTubeQuality is the height a YouTube video starts at unless picked in
 	// the player, or the highest below it the video has; 0 is 自动 (#758).
-	YouTubeQuality   int    `json:"youtubeQuality"`
-	BiliAudioQuality string `json:"biliAudioQuality"`
+	YouTubeQuality int `json:"youtubeQuality"`
+	// YouTubeSignedPlay has YouTube videos played as the account where that
+	// spares them an ad's wait, as Premium does (#1349). Off, the login plays
+	// only what YouTube wants a sign-in for.
+	YouTubeSignedPlay bool   `json:"youtubeSignedPlay"`
+	BiliAudioQuality  string `json:"biliAudioQuality"`
 	// HiddenModes lists platforms the user chose to hide; at least one mode in
 	// AllModes always remains visible.
 	HiddenModes []Mode `json:"hiddenModes,omitempty"`
@@ -143,10 +147,11 @@ type DouyinFilter struct {
 	Commerce       bool               `json:"skipCommerce"` // 增强过滤: SkipAds leaves out 挂车带货 and 商单 too
 	AdsInPicks     bool               `json:"adsInPicks"`   // SkipAds applies to 精选 as well
 	BlockedAuthors []dy.BlockedAuthor `json:"blockedAuthors"`
+	Keywords       []string           `json:"keywords"` // 屏蔽关键词 (#1479), in 精选 as well
 }
 
 func (f DouyinFilter) rejects(v dy.Video) bool {
-	return slices.ContainsFunc(f.BlockedAuthors, func(b dy.BlockedAuthor) bool { return b.Matches(v) })
+	return v.HasKeyword(f.Keywords) || slices.ContainsFunc(f.BlockedAuthors, func(b dy.BlockedAuthor) bool { return b.Matches(v) })
 }
 
 var defaultSettings = Settings{
@@ -154,7 +159,7 @@ var defaultSettings = Settings{
 	DanmakuOpacity: 0.85, DanmakuArea: 0.35, Subtitles: true, SubtitleBilingual: true,
 	SubtitleSize: 1, ShortVideoScale: VideoScaleFitCenter, SkipIntroOutro: true, LoudnessNorm: true,
 	DefaultSpeed: 1, DefaultMode: ModeTVBox, TikTokRegion: "US",
-	TapToPause: TapToPauseDouble, DoubleTapLike: true, DoubleTapSeek: true,
+	TapToPause: TapToPauseDouble, DoubleTapLike: true, DoubleTapSeek: true, YouTubeSignedPlay: true,
 }
 
 // settingsStore keeps Settings in a file, written whole on each change.
@@ -293,6 +298,7 @@ func cloneSettings(s Settings) Settings {
 	s.HiddenDouyinChannels = append([]string(nil), s.HiddenDouyinChannels...)
 	s.HiddenDouyinPickTabs = slices.Clone(s.HiddenDouyinPickTabs)
 	s.DouyinFilter.BlockedAuthors = append([]dy.BlockedAuthor{}, s.DouyinFilter.BlockedAuthors...)
+	s.DouyinFilter.Keywords = append([]string{}, s.DouyinFilter.Keywords...)
 	return s
 }
 
@@ -324,6 +330,7 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	}
 	if json.Unmarshal(patch, &whole) == nil && whole.DouyinFilter != nil {
 		next.DouyinFilter = *whole.DouyinFilter
+		next.DouyinFilter.Keywords = dy.CleanKeywords(next.DouyinFilter.Keywords)
 	}
 	if next.DefaultMode != "" {
 		if _, ok := parseModeIn(string(next.DefaultMode), all); !ok {

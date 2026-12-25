@@ -250,6 +250,7 @@ func TestSpeedKeys(t *testing.T) {
 }
 
 func TestSpeedToggleRemembersLatestChoicePerModeAndWindow(t *testing.T) {
+	t.Parallel()
 	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
 	tt := newTesterSized(a, 400, 300)
 	tt.Frame()
@@ -438,7 +439,7 @@ func TestShortcutSeekStartPip(t *testing.T) {
 	a.seek(s, 42*time.Second)
 	pt.Key(0, ui.Key0)
 	pt.Frame()
-	if s.seekTarget != 0 || !pt.HasText("回到开头 00:00") {
+	if s.seekTarget != 0 || !pt.HasText("回到开头") || !pt.HasText("00:00") {
 		t.Fatalf("pip 0: target=%v texts=%q", s.seekTarget, pt.Texts())
 	}
 }

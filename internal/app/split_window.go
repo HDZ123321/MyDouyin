@@ -71,7 +71,8 @@ func (a *app) toggleSideMute() {
 }
 
 func (a *app) nudgeSideVolume(d float64) {
-	a.setSideVolume(nudgedVolume(a.sideVolume(), d), false)
+	a.setSideVolume(nudgedVolume(onOff(a.split.sideMuted, 0, a.sideVolume()), d), false)
+	a.split.indicator = a.volumeIndicator(a.split.sideVolume)
 }
 
 // ensureSplitWindow creates a.splitWin on the single running process when
@@ -361,7 +362,7 @@ func (a *app) splitWindowView(c *ui.Context) {
 	t.Accent, t.AccentText = pal.accent, white
 	t.Inverse, t.InverseText = onOff(pal.dark, white, ui.Hex("#11141e")), onOff(pal.dark, ui.Hex("#11141e"), white)
 	t.Selection = pal.accent.Alpha(0.35)
-	t.Font = a.effectiveUIFont()
+	t.Font = a.themeFont()
 	if a.splitWin != nil && a.split.winBg != pal.bgHex {
 		a.split.winBg = pal.bgHex
 		_ = a.splitWin.SetBackgroundColor(pal.bgHex)
@@ -472,6 +473,7 @@ func (a *app) splitWindowView(c *ui.Context) {
 	if a.dragTrack.settle() {
 		c.Invalidate()
 	}
+	a.split.indicator.elsewhere(c)
 	if a.split.toast != "" {
 		log.Printf("splitWin toast: %s", a.split.toast)
 		c.Toast(tl(a.split.toast))

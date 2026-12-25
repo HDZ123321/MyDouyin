@@ -14,6 +14,18 @@
 
 ---
 
+## 加密封面
+
+在列表卡片或 `detail().card` 上提供 `poster_transform`（也接受 `posterTransform`）。
+
+```ts
+const card = { id, title, poster_url, poster_transform: { type: "aes-cbc", key: "hex:" + keyHex, iv: "base64:" + ivBase64, padding: "pkcs7" } }
+```
+
+`key` 支持 16、24、32 字节，`iv` 为 16 字节。两者各自支持 `hex:`、`base64:` 和 `utf8:` 前缀，省略前缀按 UTF-8 读取。填充默认 `pkcs7`，也可选 `zero` 或 `nopadding`。宿主仅在内存中保存声明，地址只带绑定插件和原图的标识，重启后需重新加载卡片。
+
+---
+
 ## 桌面端插件首页预加载
 
 在插件的 `manifest.json` 顶层加入 `"homePreload": true`。用户向下滚动到距首页底部约一屏时，桌面端会提前调用 `homeFeed(cursor)`。默认关闭，未开启的插件仍在页尾附近自动加载。此选项不影响分类、搜索或短剧列表。
@@ -28,6 +40,7 @@
 
 - **秒开起播与无缝切线**：首屏快速起播，支持播放页行内展开选集与多线路自动切线回退。
 - **毫秒级全量弹幕**：支持毫秒级时间轴全量弹幕解析与原生画面叠加渲染。
+- **第三方弹幕源（可选）**：在「插件设置」里填自建 [danmu_api](https://github.com/huangxd-/danmu_api) 的地址（连同 TOKEN，如 `http://192.168.1.10:9321/TOKEN`），播放时先按片名、季数和集数匹配弹幕。也可以填 XML 或 JSON 弹幕文件的直链，直链不区分剧集，换片前要清空。连不上、20 秒内没有返回或没匹配到时，用懂片帝自带弹幕。
 - **独立历史与会话**：插件观看记录与会话保存在本机配置目录（如 `dongpian-history.json`、`dongpian-session.json`），同步汇入跨平台全局历史（`hub.json`）。
 - **直链识别与 AI 字幕**：搜索框可直接粘贴 `dongpian.ai/watch/...` 链接直开播放，并接入桌面全局 AI 字幕管线。
 
@@ -38,6 +51,7 @@
 **小红书**（插件 ID `xhs`，CLI 别名 `xhs` / `xiaohongshu` / `red`）把小红书 Web 端（`edith.xiaohongshu.com` / `so.xiaohongshu.com`）的完整请求签名栈还原进了 `moejs` 插件，覆盖图文与视频笔记：
 
 - **信息流与频道**：推荐首页 cursor 翻页（含穿搭/美食/美妆/旅行/健身/职场/数码/宠物/直播频道），视频频道走沉浸式 `short_feed` 播单。
+- **关注**：登录后列出你关注的博主（小红书综合排序的前 30 位），点名字看 TA 的笔记。小红书网页版没有「关注的人最新笔记」的内容流，所以没有合在一起的时间线。
 - **搜索**：综合/最新/最热/评论最多/收藏最多 排序与全部/视频/图文类型筛选，搜索联想直达。
 - **详情**：视频笔记给多码率流（`video.media.stream.h264/h265/av1`，含 `origin_video_key` 兜底）；图文笔记按 `gallery` 图集打开，优先 `ci.xiaohongshu.com` 无水印原图。
 - **登录**：原生**扫码登录**（小红书 App 扫一扫 → `qrcode/create`+`status` 轮询 → `web_session` 落盘）与 Cookie 导入双通道；`a1`/`webId` 本地生成、`webSsk`（X25519+AES-256-GCM）激活、`_dsl`/`b1`/`gid` 会话材料在插件内自举。

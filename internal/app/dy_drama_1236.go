@@ -23,6 +23,7 @@ type dyDramaList struct {
 	msg, emptyText string
 	gen            int
 	gridList       ui.ListState
+	creatorMixes   bool // the 合集 tab of an author's page, beside 短剧 (#1470)
 	collectedMode  bool // true for 我的收藏短剧 & 我的收藏→合集收藏 (#1189)
 	episodeGrid    bool // true for mix/drama episode page with watched contrast (#1189)
 	syncedRev      int  // last dyMixStore revision merged into items (#1189)
@@ -71,13 +72,19 @@ func (a *app) moreDramas(p *page) {
 	}()
 }
 
-func (a *app) openCreatorDramas(p *page) {
+// openCreatorDramas lists an author's 短剧, or with mixes their 合集 (#1470).
+func (a *app) openCreatorDramas(p *page, mixes bool) {
 	if a.c == nil || p == nil || p.authorID == "" {
 		return
 	}
 	client, secUID := a.c, p.authorID
+	list, empty := client.CreatorDramas, "该作者暂无短剧"
+	if mixes {
+		list, empty = client.CreatorMixes, "该作者暂无合集"
+	}
 	dp := &page{title: p.title, authorID: p.authorID, user: p.user, grid: true, covers: portraitCovers,
-		dramas: newDyDramaList(func() dy.Pager[dy.Drama] { return client.CreatorDramas(secUID) }, false, "该作者暂无短剧")}
+		dramas: newDyDramaList(func() dy.Pager[dy.Drama] { return list(secUID) }, false, empty)}
+	dp.dramas.creatorMixes = mixes
 	a.open(dp)
 	a.moreDramas(dp)
 }
@@ -213,16 +220,20 @@ func (a *app) dyDramaGrid(c *ui.Context, p *page) {
 		inner -= 360 + 16
 	}
 	cols := max(2, int((inner+16)/(portraitCovers.minWidth()+16)))
-	nRows := (len(dl.items) + cols - 1) / cols
+	n := p.find.count(len(dl.items))
+	nRows := (n + cols - 1) / cols
 	a.registerBackToTopList(&dl.gridList)
 	dl.gridList.KeepOffset = true
 	ui.List(c.Key("dy-drama-grid:"+p.title), &dl.gridList, nRows+1, func(row int) {
-		if row >= nRows-1 && !dl.done && dl.msg == "" {
+		if p.find.hits == nil && row >= nRows-1 && !dl.done && dl.msg == "" {
 			a.moreDramas(p)
 		}
 		if row == nRows {
 			ui.Row(c.Key("dy-drama-foot")).Padding(24, 0, 32, 0).Justify(ui.Center).Gap(10).AlignItems(ui.Center).Children(func() {
 				text := onOff(dl.fetching, "载入中…", onOff(dl.done, onOff(len(dl.items) == 0, firstNonEmptyStr(dl.emptyText, "暂无短剧"), "没有更多了"), ""))
+				if p.find.hits != nil && n == 0 && !dl.fetching {
+					text = "已加载的内容中没有匹配结果"
+				}
 				if dl.msg != "" {
 					text = dl.msg
 					if ui.Button(c.Key("retry-dramas"), tl("重试")).Clicked() {
@@ -238,10 +249,10 @@ func (a *app) dyDramaGrid(c *ui.Context, p *page) {
 		}
 		ui.Row(c).Padding(0, barGutter, 24, 24).Gap(16).AlignItems(ui.Start).Children(func() {
 			for j := range cols {
-				if idx := row*cols + j; idx >= len(dl.items) {
+				if idx := row*cols + j; idx >= n {
 					ui.Box(c).Grow(1).Basis(0).MinWidth(0)
 				} else {
-					a.dyDramaCard(c, dl.items[idx], dl.collectedMode)
+					a.dyDramaCard(c, dl.items[p.find.index(idx)], dl.collectedMode)
 				}
 			}
 		})

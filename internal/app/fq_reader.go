@@ -544,7 +544,7 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 	rd.loading = true
 	svc := f.svc
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), fqRequestTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), fqChapterTimeout(srcID))
 		defer cancel()
 		activeItemID := itemID
 		activeOrder := order
@@ -610,6 +610,9 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 					f.progressSync.banner = fqCloudProgressBanner{}
 				}
 				a.toast = "原章节已更新，已定位至对应章节"
+			}
+			if srcID == fq.BuiltinSourceID {
+				_ = svc.AcknowledgeBook(bookID, false)
 			}
 			rd.chapter = ch
 			rd.scroll = ui.ScrollState{}
@@ -872,6 +875,7 @@ func (a *app) fqReaderEnsureTOC(refresh bool) {
 	if !refresh && len(toc.chapters) == 0 {
 		if d := f.detailFor(rd.sourceID, rd.bookID); d != nil && (len(d.volumes) > 0 || len(d.chapters) > 0) {
 			toc.applyVolumes(d.volumes, d.chapters)
+			rd.locateCurrentInTOC(toc)
 			return
 		}
 	}
@@ -885,7 +889,7 @@ func (a *app) fqReaderEnsureTOC(refresh bool) {
 	srcID, bookID := toc.sourceID, toc.bookID
 	svc := f.svc
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), fqRequestTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), fqDirectoryTimeout(srcID))
 		defer cancel()
 		dir, err := svc.Directory(ctx, srcID, bookID, refresh)
 		a.post(func() {
@@ -898,7 +902,11 @@ func (a *app) fqReaderEnsureTOC(refresh bool) {
 				return
 			}
 			toc.dir = dir
+			first := len(toc.chapters) == 0
 			toc.applyVolumes(dir.Volumes, dir.Chapters)
+			if first {
+				f.reader.locateCurrentInTOC(toc)
+			}
 			if f.reader.order <= 0 {
 				if ord := fqLookupChapterOrder(f, &f.reader, f.reader.itemID); ord > 0 {
 					f.reader.order = ord
@@ -1008,10 +1016,27 @@ func (a *app) fqReaderPrefetchNext(f *fqApp, ch *fq.ChapterContent) {
 	svc := f.svc
 	nextID := nb.nextID
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), fqRequestTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), fqChapterTimeout(srcID))
 		defer cancel()
 		_, _ = svc.Chapter(ctx, srcID, bookID, nextID, false)
 	}()
+}
+
+// fqChapterTimeout is how long reading a chapter may take. A custom source's
+// can be several pages, on sites that take seconds over each (#1482).
+func fqChapterTimeout(srcID string) time.Duration {
+	return onOff(fqCustomSource(srcID), time.Minute, fqRequestTimeout)
+}
+
+// fqDirectoryTimeout is how long reading a book's directory may take: a long
+// book's from a custom source has a dozen pages or more (#1482).
+func fqDirectoryTimeout(srcID string) time.Duration {
+	return onOff(fqCustomSource(srcID), 3*time.Minute, fqRequestTimeout)
+}
+
+// fqCustomSource reports whether srcID is a source of the user's own rules.
+func fqCustomSource(srcID string) bool {
+	return srcID != fq.BuiltinSourceID && srcID != fq.LocalSourceID && !fq.IsExternalSource(srcID)
 }
 
 type fqNeighborInfo struct {
@@ -1803,14 +1828,12 @@ func (rd *fqReaderState) locateCurrentInTOC(toc *fqDetailState) {
 	for vi, v := range toc.volumes {
 		for _, ch := range v.Chapters {
 			if ch.ItemID == rd.itemID {
-				if toc.collapsed[vi] {
-					toc.collapsed[vi] = false
-					toc.rebuildTOCRows()
-				}
+				toc.collapsed[vi] = false // showSectionOf rebuilds the rows
 				break
 			}
 		}
 	}
+	toc.showSectionOf(rd.itemID)
 	for i, r := range toc.tocRows {
 		if !r.isVolume && r.chapter.ItemID == rd.itemID {
 			toc.tocList.ScrollTo(i, ui.Center)
@@ -1921,6 +1944,10 @@ func (a *app) fqReaderModalBlocked() bool {
 
 // --- Main Reader View ---
 
+func (a *app) fqReaderPip() bool {
+	return a.pipOn && a.mode == modeFanqie && a.fq != nil && a.fq.top() != nil && a.fq.top().kind == fqPageReader
+}
+
 // fqReaderView renders the active chapter inside a full-canvas pane respecting
 // a.fqRoom(c): the main pane's beside a side video, or the side pane's (#341).
 func (a *app) fqReaderView(c *ui.Context) {
@@ -1930,6 +1957,9 @@ func (a *app) fqReaderView(c *ui.Context) {
 	}
 	rd := &f.reader
 	winW, winH := a.fqRoom(c)
+	if a.fqReaderPip() {
+		winW, winH = c.Size()
+	}
 	beside := a.fqBeside()
 	rp := fqReaderPaletteFor(a.fqPaperThemeValue(), pal)
 
@@ -1953,7 +1983,9 @@ func (a *app) fqReaderView(c *ui.Context) {
 	// Beside, the side pane's own bars hold the window's corners.
 	leftInset := onOff(beside, float32(12), brandBarLeft())
 	rightInset := float32(16)
-	if !a.splitHorizontal() && !beside {
+	if a.fqReaderPip() {
+		leftInset, rightInset = 8, 8
+	} else if !a.splitHorizontal() && !beside {
 		rightInset += windowTitleBarRight(c)
 	}
 
@@ -2299,8 +2331,11 @@ func (a *app) fqReaderTopBar(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRe
 
 	ui.Row(c.Key("fq-reader-bar")).Height(topBarHeight).Padding(0, rightInset, 0, leftInset).Gap(barGap).
 		AlignItems(ui.Center).Background(rp.chrome).DragWindow().Children(func() {
-		back := fqReaderIconBtn(c.Key("fq-reader-back"), rp, iconBack, 17, false, "返回")
-		if back.Clicked() {
+		if a.fqReaderPip() {
+			if fqReaderIconBtn(c.Key("fq-pin"), rp, iconPin, 16, a.pipPinned(), onOff(a.pipPinned(), "取消置顶", "窗口置顶")).Clicked() {
+				a.togglePipAlwaysOnTop()
+			}
+		} else if fqReaderIconBtn(c.Key("fq-reader-back"), rp, iconBack, 17, false, "返回").Clicked() {
 			a.fqPop()
 		}
 
@@ -2319,6 +2354,12 @@ func (a *app) fqReaderTopBar(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRe
 			}
 		})
 
+		if a.fqReaderPip() {
+			if fqReaderIconBtn(c.Key("fq-pip-toc"), rp, fqIconTOC, 16, rd.tocOpen, "目录").Clicked() {
+				a.fqReaderOpenTOC()
+			}
+			return
+		}
 		// Action pills: 听书, 自动阅读, 目录, 查找, 快速书签, 书签, 排版
 		a.fqTTSBarButton(c, f, rd, rp, compact)
 		a.fqAutoReadBarButton(c, f, rd, rp, compact)
@@ -2967,6 +3008,9 @@ func (a *app) fqReaderStatusStrip(c *ui.Context, f *fqApp, rd *fqReaderState, rp
 		})
 
 		ui.Row(c).Gap(6).Justify(ui.End).AlignItems(ui.Center).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			if a.fqReaderPip() {
+				return
+			}
 			if dual && rd.chapter != nil && rd.dualAutoFallback() {
 				ui.Row(c.Key("fq-rd-dual-fallback-pill")).Height(19).PaddingX(7).Radius(5).AlignItems(ui.Center).
 					Background(rp.accent.Alpha(onOff[float32](rp.dark, 0.14, 0.09))).
@@ -2985,6 +3029,18 @@ func (a *app) fqReaderStatusStrip(c *ui.Context, f *fqApp, rd *fqReaderState, rp
 				})
 			}
 		})
+		if a.mode == modeFanqie && !a.fqBeside() {
+			if fqReaderIconBtn(c.Key("fq-stealth"), rp, iconEyeOff, 16, a.stealth.on, onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
+				a.toggleStealth()
+			}
+			if fqReaderIconBtn(c.Key("fq-pip"), rp, onOff(a.pipOn, iconPipBack, iconPip), 16, a.pipOn, onOff(a.pipOn, "回到主窗口", "小窗")).Clicked() {
+				if a.pipOn {
+					a.leavePip()
+				} else {
+					a.setPip(true)
+				}
+			}
+		}
 	})
 }
 
@@ -3265,6 +3321,15 @@ func (a *app) fqReaderTOCDrawer(c *ui.Context, f *fqApp, rd *fqReaderState, rp f
 				a.fqReaderEnsureTOC(true)
 			}
 		})
+		if toc != nil && toc.sectionCount() > 1 {
+			ui.Box(c).Padding(0, 14, 2, 14).Children(func() {
+				if fqTOCSections(c, toc, func(key, label string, on bool) ui.Element {
+					return fqReaderSmallBtn(c.Key(key), rp, label, on)
+				}) {
+					toc.tocList.ScrollTo(0, ui.Start)
+				}
+			})
+		}
 		ui.Box(c).Height(1).Background(rp.hairline)
 
 		switch {

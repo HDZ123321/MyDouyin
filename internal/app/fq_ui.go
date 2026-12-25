@@ -136,6 +136,14 @@ func (a *app) fqView(c *ui.Context) {
 	_, winH := a.fqRoom(c)
 	ui.Box(c.Key("fq-root")).Fill().Background(pal.bg).Children(func() {
 		if top := f.top(); top != nil && top.kind == fqPageReader {
+			if a.fqReaderPip() {
+				ui.Box(c).Fill().Center().Children(func() {
+					if ui.Button(c, tl("回到主窗口")).Clicked() {
+						a.leavePip()
+					}
+				})
+				return
+			}
 			a.fqReaderView(c)
 			return
 		}
@@ -279,7 +287,7 @@ func (a *app) fqSearchField(c *ui.Context, f *fqApp, field ui.Element, label boo
 	field.Children(func() {
 		in := ui.TextInputBase(c.Key("fq-search"), q).Bind(&f.searchBox).Grow(1).MinWidth(0).
 			Placeholder(tl("搜索书名、作者、关键词…")).FontSize(13.5).Label(tl("搜索番茄小说"))
-		if in.Submitted() && !in.Composing() {
+		if searchEntered(c, in, *q) {
 			a.fqSearch(*q)
 		}
 		if *q != "" {
@@ -350,6 +358,7 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 		ui.Row(c.Key("fq-shelf-tabs")).Gap(6).AlignItems(ui.Center).Children(func() {
 			if fqFilterChip(c, "fq-shelf-tab-novels", novelsLabel, f.shelfTab == fqShelfNovels, false).Clicked() {
 				f.shelfTab = fqShelfNovels
+				a.fqCheckShelfUpdates(f)
 			}
 			if fqFilterChip(c, "fq-shelf-tab-comics", comicsLabel, f.shelfTab == fqShelfComics, false).Clicked() {
 				f.shelfTab = fqShelfComics
@@ -364,6 +373,9 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 				a.fqOpenHongguoComics()
 			}
 			return
+		}
+		if fqActionPill(c, "fq-shelf-local", fqIconBookOpen, "导入本地书", false).Tooltip(tl("导入 TXT 或 EPUB 小说")).Clicked() {
+			a.fqImportLocalBooks()
 		}
 		if fqActionPill(c, "fq-shelf-import", fqIconImport, "导入", false).Tooltip(tl("导入书架备份")).Clicked() {
 			a.fqImportShelfAction()
@@ -484,6 +496,9 @@ func (a *app) fqShelfCard(c *ui.Context, f *fqApp, it fq.ShelfItem) ui.Element {
 					ui.Box(c).Absolute().Top(6).Left(6).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.68)).Children(func() {
 						rawText(c, f.sourceLabel(it.SourceID)).FontSize(9.5).FontWeight(600).TextColor(white).SingleLine()
 					})
+				}
+				if it.HasUpdate {
+					ui.Box(c.Key("fq-shelf-update")).Absolute().Top(6).Right(6).Size(11, 11).Radius(6).Background(ui.Hex("#f04444")).Border(1, white).Label(tl("有更新"))
 				}
 				badge := "未读"
 				if it.LastOrder > 0 {
@@ -1121,6 +1136,10 @@ func (a *app) fqDetailView(c *ui.Context, f *fqApp, d *fqDetailState) {
 	shelfItem, hasShelf := f.shelfLookup(d.sourceID, d.bookID)
 	inShelf := hasShelf && shelfItem.InShelf
 
+	if id := shelfItem.LastItemID; id != "" && id != d.sectionFor && d.showSectionOf(id) {
+		d.sectionFor = id
+	}
+
 	const headRows = 2
 	tocRows := d.tocRows
 	tocEnd := headRows + len(tocRows)
@@ -1148,7 +1167,16 @@ func (a *app) fqDetailView(c *ui.Context, f *fqApp, d *fqDetailState) {
 		case row == 0:
 			a.fqDetailHero(c, f, d, sum, shelfItem, inShelf, inset, winW < 560)
 		case row == 1:
-			a.fqDetailTOCBar(c, d, inset)
+			ui.Column(c.Key("fq-toc-head")).AlignItems(ui.Stretch).Children(func() {
+				a.fqDetailTOCBar(c, d, inset)
+				if d.sectionCount() > 1 {
+					ui.Box(c).Padding(0, inset+barGutter, 4, inset).Children(func() {
+						fqTOCSections(c, d, func(key, label string, on bool) ui.Element {
+							return fqFilterChip(c, key, label, on, true)
+						})
+					})
+				}
+			})
 		case row == tocEnd:
 			ui.Column(c.Key("fq-toc-foot")).Padding(16, inset+barGutter, 36, inset).AlignItems(ui.Center).Gap(8).Children(func() {
 				switch {
@@ -1159,6 +1187,12 @@ func (a *app) fqDetailView(c *ui.Context, f *fqApp, d *fqDetailState) {
 				case len(tocRows) == 0 && !d.loading:
 					ui.Text(c, tl("暂无目录信息")).FontSize(13).TextColor(pal.faint)
 				case len(d.chapters) > 0:
+					if next, ok := d.nextSection(); ok {
+						if fqFilterChip(c, "fq-toc-next", "下一段 "+d.sectionLabel(next), false, false).Clicked() {
+							d.setSection(next)
+							d.tocList.ScrollTo(1, ui.Start)
+						}
+					}
 					ui.Text(c, tl(fmt.Sprintf("共 %d 章", len(d.chapters)))).FontSize(12).TextColor(pal.faint)
 				}
 			})
@@ -1359,6 +1393,29 @@ func (a *app) fqDetailTOCBar(c *ui.Context, d *fqDetailState, inset float32) {
 			a.fqLoadDetail(d, true)
 		}
 	})
+}
+
+// fqTOCSections is the strip of chapter ranges a long directory is split into,
+// in the order its chapters are listed.
+func fqTOCSections(c *ui.Context, d *fqDetailState, chip func(key, label string, on bool) ui.Element) (picked bool) {
+	n := d.sectionCount()
+	ui.ScrollHorizontal(c.Key("fq-toc-sections")).Height(30 + barGutter).PaddingBottom(barGutter).Gap(6).AlignItems(ui.Center).Children(func() {
+		for i := range n {
+			section := onOff(d.reverse, n-1-i, i)
+			on := section == d.section
+			b := chip(fmt.Sprintf("fq-toc-sec:%d", section), d.sectionLabel(section), on)
+			b.Shrink(0)
+			if on && d.sectionMoved {
+				d.sectionMoved = false
+				b.ScrollIntoView()
+			}
+			if b.Clicked() && !on {
+				d.setSection(section)
+				picked = true
+			}
+		}
+	})
+	return picked
 }
 
 func (a *app) fqTOCRowView(c *ui.Context, d *fqDetailState, r fqTOCRow, shelfItem fq.ShelfItem, inset float32) {
@@ -1838,6 +1895,7 @@ func (a *app) fqSettingsSection(
 				a.fqRecordHistoryOff = !on
 			}
 		})
+		a.bookOverlapRow(c, row)
 		a.fqTTSSettingsDisclosure(c, row, disclosure)
 	})
 	a.fqSettingsExtra(c, group, row)

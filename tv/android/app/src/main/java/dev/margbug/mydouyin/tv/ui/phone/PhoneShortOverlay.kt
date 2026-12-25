@@ -108,6 +108,10 @@ internal fun shortCellMode(session: PlaySession?, card: MediaCard?, embedded: Bo
     }
 }
 
+/** When and where a short video was posted, "2026-12-13 · 广东", as iOS shows it after the author; what is unknown is left out. */
+internal fun shortPostedText(session: PlaySession): String =
+    listOf(session.pubTime, session.ipLabel).filter { it.isNotBlank() }.joinToString(" · ")
+
 /** "01:00 / 03:00 +15s" while scrubbing. */
 internal fun scrubClockText(targetMs: Long, durationMs: Long, startMs: Long): String {
     val delta = ((targetMs - startMs) / 1000.0).roundToLong()
@@ -551,6 +555,9 @@ internal class ShortMoreActions(
     val onToggleClean: () -> Unit,
     val autoplayNext: Boolean?,
     val onAutoplayNext: (Boolean) -> Unit,
+    /** 隐藏进度条 (#1500), null where the setting does not apply. */
+    val progressHidden: Boolean?,
+    val onProgressHidden: (Boolean) -> Unit,
     val onDownload: (() -> Unit)?,
     val onDownloadCover: (() -> Unit)?,
     val onShare: () -> Unit,
@@ -620,6 +627,9 @@ internal fun PhoneShortMoreSheet(
             }
             actions.autoplayNext?.let { enabled ->
                 PhoneChip("自动连播下一集", enabled, { sheet.dismiss { actions.onAutoplayNext(!enabled) } })
+            }
+            actions.progressHidden?.let { hidden ->
+                PhoneChip("隐藏进度条", hidden, { sheet.dismiss { actions.onProgressHidden(!hidden) } })
             }
             actions.danmaku?.invoke()
             SheetSection("画面缩放")

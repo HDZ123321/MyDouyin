@@ -6,6 +6,18 @@ Starting in `v0.3.1`, MyDouyin ships a pure-Go TypeScript plugin runtime powered
 
 ---
 
+## Encrypted posters
+
+Set `poster_transform` or `posterTransform` on a catalog card or `detail().card`.
+
+```ts
+const card = { id, title, poster_url, poster_transform: { type: "aes-cbc", key: "hex:" + keyHex, iv: "base64:" + ivBase64, padding: "pkcs7" } }
+```
+
+Use a 16, 24 or 32 byte key and a 16 byte IV. Prefix each value independently with `hex:`, `base64:` or `utf8:`. Bare strings use UTF-8. Padding defaults to `pkcs7` and also accepts `zero` or `nopadding`. The host keeps declarations in memory and binds each reference to its plugin and image URL. Reload cards after a restart.
+
+---
+
 ## Plugin Market and management
 
 - **In-app management**: Browse, install, hide, or uninstall third-party plugins from the top-bar brand switcher or **Settings > Plugin Market**.
@@ -28,6 +40,7 @@ Return `has_more` and `next_cursor` for pagination. To extend a section, reuse i
 
 - **Fast startup and automatic line fallback**: Quick first-frame playback with inline episode drawer expansion and automatic line switching on failure.
 - **Millisecond full danmaku**: Parses full millisecond-precision danmaku timelines and renders them natively over video.
+- **Third-party danmaku source (optional)**: Enter the address of your own [danmu_api](https://github.com/huangxd-/danmu_api) server in **Plugin settings**, with its token (`http://192.168.1.10:9321/TOKEN`). Danmaku are then matched by title, season, and episode number. A direct link to an XML or JSON danmaku file works too, but applies to every episode, so clear it before you watch something else. If the source is down, takes longer than 20 seconds, or has no match, the plugin uses Dongpian's own danmaku.
 - **Isolated local data**: Saves plugin history and sessions locally (`dongpian-history.json`, `dongpian-session.json`) while syncing titles into global cross-mode history (`hub.json`).
 - **Direct links and AI subtitles**: Accepts `dongpian.ai/watch/...` links directly in search and works with desktop AI subtitles.
 
