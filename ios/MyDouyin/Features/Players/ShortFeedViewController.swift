@@ -1262,7 +1262,7 @@ final class ShortFeedViewController: UIViewController {
         collectionView.panGestureRecognizer.require(toFail: creatorSwipePanGesture)
 
         // iPad trackpad two-finger scroll & external mouse wheel page stepping
-        let scrollWheelPan = UIPanGestureRecognizer(target: self, action: #selector(handleTrackpadScrollPan(_:)))
+        let scrollWheelPan = ShortFeedScrollWheelPanGestureRecognizer(target: self, action: #selector(handleTrackpadScrollPan(_:)))
         scrollWheelPan.allowedTouchTypes = []
         scrollWheelPan.allowedScrollTypesMask = .all
         scrollWheelPan.cancelsTouchesInView = false

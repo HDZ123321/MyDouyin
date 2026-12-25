@@ -241,7 +241,10 @@ final class PhotoNoteTests: XCTestCase {
         let store = try coreStore(defaults: defaults)
         serveNote()
         let (nav, page) = openNote(store)
-        XCTAssertTrue(waitUntil { self.view("note.comment.c1", in: page) != nil })
+        XCTAssertTrue(waitUntil {
+            self.view("note.comment.c1", in: page) != nil
+                && self.label("今天的穿搭 #春日穿搭 #OOTD", in: page.view) != nil
+        })
         func sizes() throws -> [String: CGFloat] {
             var out: [String: CGFloat] = [:]
             for text in ["春日穿搭", "今天的穿搭 #春日穿搭 #OOTD", "好看", "谢谢", "阿花", "回复"] {

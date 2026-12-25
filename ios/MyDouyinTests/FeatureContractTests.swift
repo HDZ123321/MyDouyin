@@ -890,7 +890,7 @@ final class FeatureContractTests: XCTestCase {
         DanmakuCustomBlocklistStore.clear()
 
         // 5. Multi-Source Comic Search Section Splitting
-        let pluginJSON = #"{"id":"comic_test_split","label":"漫画","shortLabel":"漫","brandName":"漫画","group":"readListen","isPlugin":true,"capabilities":["comicSources"]}"#
+        let pluginJSON = #"{"id":"comic_test_split","label":"漫画","shortLabel":"漫","brandName":"漫画","group":"readListen","isPlugin":true,"capabilities":["comic","comic_sources"]}"#
         let pluginInfo = try JSONDecoder().decode(CoreModeInfo.self, from: Data(pluginJSON.utf8))
         ModeRegistry.shared.update(plugins: [pluginInfo], iconURL: { _ in nil })
         defer { ModeRegistry.shared.reset() }

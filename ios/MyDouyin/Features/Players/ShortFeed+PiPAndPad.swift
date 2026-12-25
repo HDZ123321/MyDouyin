@@ -1,6 +1,10 @@
 import AVKit
 import UIKit
 
+/// Dedicated indirect scroll-wheel pan gesture so touch swipe delegates and tests
+/// inspecting standard `UIPanGestureRecognizer` never confuse mouse-wheel paging with touch pans.
+final class ShortFeedScrollWheelPanGestureRecognizer: UIPanGestureRecognizer {}
+
 // MARK: - ShortFeed System PiP & Stage Manager Extensions
 
 extension ShortFeedViewController {
