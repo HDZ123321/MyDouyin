@@ -81,7 +81,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if CrashDiagnosticsManager.shared.unreadCrashCount > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak shell] in
                 guard let shell else { return }
-                ToastPresenter.show("检测到上次异常闪退，可在「设置 → 崩溃日志与运行诊断」查看堆栈", in: shell, isError: true)
+                ToastPresenter.show("检测到上次异常闪退，可在「设置 → 崩溃日志与运行诊断」查看堆栈", in: shell)
             }
         }
     }

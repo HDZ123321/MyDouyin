@@ -95,7 +95,7 @@ final class WebDAVSyncManager {
 
     private static let configKey = "MyDouyin.webdav.config.v1"
     private static let passwordAccount = "webdav.password"
-    static let bundleFileName = "mydouyin-sync-bundle.json"
+    nonisolated static let bundleFileName = "mydouyin-sync-bundle.json"
 
     private(set) var config: WebDAVConfig
 
@@ -194,7 +194,7 @@ final class WebDAVSyncManager {
             deviceName: UIDevice.current.name,
             liveFollowsBase64: liveData?.base64EncodedString(),
             hongguoTrackBase64: hongguoData?.base64EncodedString(),
-            comicSourceOrder: ComicSourceOrderStore.savedOrder(for: .comic),
+            comicSourceOrder: ComicSourceOrderStore.savedOrder(for: ModeID(rawValue: "comic")),
             danmakuBlocklist: DanmakuCustomBlocklistStore.keywords(),
             subtitleStyle: SubtitleStyleStore.shared.config,
             wifiOnlyDownloads: DownloadPolicyAndNotifyManager.shared.wifiOnlyDownloads
@@ -253,7 +253,7 @@ final class WebDAVSyncManager {
             }
         }
         if !payload.comicSourceOrder.isEmpty {
-            ComicSourceOrderStore.saveOrder(payload.comicSourceOrder, for: .comic)
+            ComicSourceOrderStore.saveOrder(payload.comicSourceOrder, for: ModeID(rawValue: "comic"))
             parts.append("漫源排序\(payload.comicSourceOrder.count)项")
         }
         if !payload.danmakuBlocklist.isEmpty {
@@ -338,7 +338,7 @@ final class ICloudKVSyncManager {
     func pushToCloud() {
         let kv = NSUbiquitousKeyValueStore.default
         kv.set(DanmakuCustomBlocklistStore.keywords(), forKey: Self.cloudBlocklistKey)
-        kv.set(ComicSourceOrderStore.savedOrder(for: .comic), forKey: Self.cloudComicOrderKey)
+        kv.set(ComicSourceOrderStore.savedOrder(for: ModeID(rawValue: "comic")), forKey: Self.cloudComicOrderKey)
         if let styleData = try? JSONEncoder().encode(SubtitleStyleStore.shared.config) {
             kv.set(styleData, forKey: Self.cloudSubtitleStyleKey)
         }
@@ -356,7 +356,7 @@ final class ICloudKVSyncManager {
             DanmakuCustomBlocklistStore.replaceAll(merged)
         }
         if let order = kv.array(forKey: Self.cloudComicOrderKey) as? [String], !order.isEmpty {
-            ComicSourceOrderStore.saveOrder(order, for: .comic)
+            ComicSourceOrderStore.saveOrder(order, for: ModeID(rawValue: "comic"))
         }
         if let styleData = kv.data(forKey: Self.cloudSubtitleStyleKey),
            let decoded = try? JSONDecoder().decode(SubtitleStyleConfig.self, from: styleData) {

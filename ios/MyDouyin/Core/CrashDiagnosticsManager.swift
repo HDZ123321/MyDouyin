@@ -17,7 +17,7 @@ private func writeCString(_ fd: Int32, _ text: StaticString) {
 }
 
 private func writeInt(_ fd: Int32, _ value: Int32) {
-    var v = value
+    let v = value
     var buf = [UInt8](repeating: 0, count: 16)
     var idx = buf.count
     let negative = v < 0
@@ -99,8 +99,8 @@ struct RuntimeCapabilityItem: Equatable, Sendable {
 final class CrashDiagnosticsManager {
     static let shared = CrashDiagnosticsManager()
 
-    private static let unreadKey = "MyDouyin.crash.unreadCount"
-    private static let maxReports = 20
+    private nonisolated static let unreadKey = "MyDouyin.crash.unreadCount"
+    private nonisolated static let maxReports = 20
 
     private var installed = false
     private(set) var activeScreenName: String = "Launch"

@@ -2157,7 +2157,7 @@ extension NovelReaderViewController: UIDocumentPickerDelegate {
             layoutChapter(at: .first)
             ToastPresenter.show("已导入并应用字体：\(imported.displayName)", in: self)
         } catch {
-            ToastPresenter.show(error.localizedDescription, in: self, isError: true)
+            ToastPresenter.show(error.localizedDescription, in: self)
         }
     }
 }

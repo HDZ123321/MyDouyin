@@ -127,12 +127,12 @@ extension LongPlayerViewController {
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url),
               let raw = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
-            ToastPresenter.show("无法读取该字幕文件（需 UTF-8 / UTF-16 编码的 .srt 或 .vtt）", in: self, isError: true)
+            ToastPresenter.show("无法读取该字幕文件（需 UTF-8 / UTF-16 编码的 .srt 或 .vtt）", in: self)
             return
         }
         let parsed = SubtitleParser.parse(raw, bilingual: store.settings.subtitlesBilingual)
         guard !parsed.cues.isEmpty else {
-            ToastPresenter.show("未在文件中解析到有效字幕时间轴", in: self, isError: true)
+            ToastPresenter.show("未在文件中解析到有效字幕时间轴", in: self)
             return
         }
         subtitleTrack = parsed
