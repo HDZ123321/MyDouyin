@@ -70,6 +70,7 @@ jobs:
         if: ${{ inputs.run_tests }}
         timeout-minutes: 35
         run: |
+          trap 'xcrun simctl shutdown all >/dev/null 2>&1 || true' EXIT
           SIM_ID="$(xcrun simctl list devices available iPhone --json | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next((x["udid"] for r in sorted(d, reverse=True) for x in d[r] if x.get("isAvailable") and "iPhone" in x.get("name","")), ""))')"
           test -n "$SIM_ID"
           echo "Pre-booting Simulator UDID in background: $SIM_ID"
@@ -180,6 +181,7 @@ jobs:
           echo "keychain=$KEYCHAIN_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Build iOS arm64 IPA
+        timeout-minutes: 25
         run: |
           chmod +x ./scripts/build-ios-ipa.sh
           ARGS=(--skip-core --out build.noindex/ios-ipa)
