@@ -6,7 +6,9 @@ on:
     branches: [main]
     paths:
       - "plugins/comic/**"
-      - "internal/comic/wnacg_source_test.go"
+      - "internal/comic/*_source_test.go"
+      - "internal/comic/venera_net.go"
+      - "internal/comic/venera_runtime.go"
 
 permissions:
   contents: read
@@ -25,7 +27,7 @@ jobs:
           cache: true
       - name: Validate plugins/comic/index.json
         run: python3 -m json.tool plugins/comic/index.json >/dev/null
-      - name: Run Go comic SSRF, wnacg.js, and meiman.js runtime tests
-        run: go test -v ./internal/comic -run "TestSSRFGuard|TestWnacgComicSourceRuntimeContract|TestMeimanComicSourceRuntimeContract"
+      - name: Run Go comic SSRF, wnacg.js, meiman.js, and inkfold.js runtime tests
+        run: go test -v ./internal/comic -run "TestSSRFGuard|TestWnacgComicSourceRuntimeContract|TestMeimanComicSourceRuntimeContract|TestInkfoldComicSourceRuntimeContract"
       - name: Run Go image SSRF and Fake-IP tests
         run: go test -v ./internal/core -run "TestImageRefuses|TestImageAllowsTunnelFakeIPResolution"

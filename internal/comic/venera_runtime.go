@@ -28,8 +28,8 @@ import (
 var veneraInitJS string
 
 const (
-	comicMemoryLimit    = 48 << 20
-	comicMaxDecode      = 16 << 20
+	comicMemoryLimit    = 96 << 20
+	comicMaxDecode      = 32 << 20
 	comicMaxNodes       = 600_000
 	comicMaxIdlePool    = 6
 	comicIdleWorkerTTL  = 45 * time.Second

@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	defaultMaxTextBodyBytes  = 16 << 20 // 16 MiB
+	defaultMaxTextBodyBytes  = 32 << 20 // 32 MiB (accommodates large single-file catalog sources such as Inkfold/mnim.app)
 	defaultMaxImageBodyBytes = 20 << 20 // 20 MiB
 	// Match VeneraNext's app_dio.dart default User-Agent so APIs such as
 	// MangaDex do not redirect pretended-Chrome requests to browser challenges.
