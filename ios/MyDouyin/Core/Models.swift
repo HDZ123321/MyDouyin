@@ -111,6 +111,9 @@ struct MediaCard: Hashable, Sendable {
     var extra: [String: JSONValue] = [:]
     var authorAvatarURL: URL? = nil
 
+    /// What a followed 红果 drama has new since the user last opened it: "有新季", "更新至45集" (#1578).
+    var updateText: String { extra["update"]?.stringValue ?? "" }
+
     var progressFraction: CGFloat {
         guard durationSec > 0, progressSec > 0 else { return 0 }
         return min(max(CGFloat(progressSec) / CGFloat(durationSec), 0), 1)
@@ -883,6 +886,24 @@ struct DouyinAdRules: Hashable, Sendable {
     }
 }
 
+/// 默认清晰度 (#1577): the quality videos and live rooms start in. The raw value is the label the core matches, "" for
+/// each platform's own pick.
+enum DefaultQuality: String, CaseIterable, Sendable {
+    case automatic = ""
+    case high = "1080P"
+    case medium = "720P"
+    case low = "480P"
+
+    var title: String {
+        switch self {
+        case .automatic: return "自动"
+        case .high: return "高（1080P）"
+        case .medium: return "中（720P）"
+        case .low: return "低（480P）"
+        }
+    }
+}
+
 struct AppSettings: Hashable, Sendable {
     var appearance: AppAppearanceMode = .system
     var oledAmbientGlow: Bool = true
@@ -892,6 +913,7 @@ struct AppSettings: Hashable, Sendable {
     var skipIntroOutro: Bool = true
     var loudnessNorm: Bool = true
     var defaultSpeed: Float = 1.0
+    var defaultQuality: DefaultQuality = .automatic
     var sleepTimerMinutes: Int? = nil
 
     var danmakuEnabled: Bool = true

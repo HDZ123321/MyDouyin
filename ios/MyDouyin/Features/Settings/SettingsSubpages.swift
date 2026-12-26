@@ -249,7 +249,7 @@ extension DanmakuSubtitleSettingsViewController: UITableViewDataSource, UITableV
             case .opacity:
                 let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSliderCell.reuseId, for: indexPath) as! SettingsSliderCell
                 cell.configure(
-                    symbol: "circle.dotted.circle",
+                    symbol: compatSymbol("circle.dotted.circle", fallback: "circle.dashed"),
                     badgeColor: SettingsPalette.teal,
                     title: "不透明度",
                     value: s.danmakuOpacity,
@@ -1402,7 +1402,7 @@ private final class AccountStatusCell: UITableViewCell {
                 ink: SettingsPalette.cobalt
             )
         } else {
-            subtitleLabel.text = mode.needsProxy ? "支持伴侣同步 · 需海外代理" : "点击模拟登录或查看 Cookie 导入指引"
+            subtitleLabel.text = mode.needsProxy ? "点击登录 · 需海外代理" : "点击登录"
             statusBadge.configure(
                 text: "未登录",
                 fill: Theme.surfaceElevated,

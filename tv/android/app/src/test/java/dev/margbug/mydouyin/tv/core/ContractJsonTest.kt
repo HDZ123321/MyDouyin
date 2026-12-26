@@ -58,6 +58,7 @@ class ContractJsonTest {
         val challenge: VerifyChallenge? = v.verify
         assertEquals("https://www.douyin.com/user/self", challenge?.pageUrl)
         assertTrue(challenge?.probeUrl.orEmpty().contains("/aweme/v1/web/comment/list/reply/"))
+        assertEquals("2", challenge?.probeHeaders?.get("bd-ticket-guard-version"))
     }
 
     @Test
@@ -163,7 +164,7 @@ class ContractJsonTest {
         assertEquals(26000L, comments.total)
         assertFalse(comments.canPost)
         assertEquals(listOf("广东", "作者"), listOf(comment.location, comment.replyTo))
-        assertTrue(comment.liked && comment.pinned && comment.vip && comment.isAuthor)
+        assertTrue(comment.liked && comment.pinned && comment.vip && comment.isAuthor && comment.translatable)
         assertEquals(6, comment.level)
         assertEquals(CommentSegment("emote", "[doge]", "https://example.com/doge.png", size = 2), comment.segments[1])
         val reply: CommentReply = comment.replies.single()
@@ -180,6 +181,7 @@ class ContractJsonTest {
         val likeReq = fixture("commentLikeRequest", CommentLikeRequest.serializer())
         assertEquals(fixtures["commentLikeRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(CommentLikeRequest.serializer(), likeReq)))
         assertTrue(fixture("commentLikeResult", CommentLikeResult.serializer()).liked)
+        assertEquals("讲得真透彻！", fixture("commentTranslation", CommentTranslationText.serializer()).text)
         val liveCommentReq = fixture("liveCommentRequest", LiveCommentRequest.serializer())
         assertEquals(LiveCommentRequest(Mode.LIVE, "douyin:123456", "主播好"), liveCommentReq)
         assertEquals(fixtures["liveCommentRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(LiveCommentRequest.serializer(), liveCommentReq)))
@@ -255,6 +257,13 @@ class ContractJsonTest {
         assertEquals(listOf("webdav", "admin", "secret"), listOf(addDisk.type, addDisk.username, addDisk.password))
         val sentDisk = CoreJson.parseToJsonElement(CoreJson.encodeToString(AddSourceRequest.serializer(), addDisk)).jsonObject
         fixtures["addSourceRequest"]!!.jsonObject.forEach { (k, v) -> assertEquals(k, v, sentDisk[k]) }
+        val importReq = fixture("importSourcesRequest", ImportSourcesRequest.serializer())
+        assertEquals("sources.json", importReq.name)
+        assertEquals(fixtures["importSourcesRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(ImportSourcesRequest.serializer(), importReq)))
+        val importRes = fixture("importSourcesResult", ImportSourcesResult.serializer())
+        assertEquals(listOf("sub-2" to "主源"), importRes.added.map { it.id to it.name })
+        assertEquals(1, importRes.duplicates)
+        assertEquals(listOf(ImportSourceFailure("备用源", "404 Not Found")), importRes.failed)
 
         val disk = fixture("diskListing", DiskListing.serializer())
         val entry: DiskEntry = disk.entries.single()
@@ -351,6 +360,11 @@ class ContractJsonTest {
         assertEquals(1.0, item.progress, 0.0)
         assertEquals(52428800L, item.bytesTotal)
         assertTrue(item.fileUrl.endsWith("/api/v1/downloads/dl-1/file?token=abc"))
+        assertEquals("/api/v1/downloads/dl-1/danmaku", item.danmakuEndpoint)
+        assertEquals(listOf(12, 145, 620, 90, 60), listOf(item.totalEpisodes, item.positionSec, item.durationSec, item.skipIntroSec, item.skipOutroSec))
+        assertTrue(item.watched)
+        val skip = fixture("tvSkipRule", TvSkipRule.serializer())
+        assertEquals(fixtures["tvSkipRule"], CoreJson.parseToJsonElement(CoreJson.encodeToString(TvSkipRule.serializer(), skip)))
 
         val event = CoreEvent.parse(raw("eventDownloadUpdated"))
         val updated = (event as CoreEvent.DownloadUpdated).download
@@ -469,6 +483,7 @@ class ContractJsonTest {
         assertEquals(listOf(0, 100000), s.douyinPickTabs.map { it.pickId })
         assertEquals("wget.la", s.releaseSource)
         assertEquals(listOf("github.com", "wget.la"), s.releaseSources)
+        assertEquals(listOf("https://plugins.example.com/index.json"), s.pluginMarketURLs)
         assertTrue(s.hideDouyinHot)
         assertTrue(s.hideTvboxDisk)
         assertEquals("1080P", s.preferredQuality)

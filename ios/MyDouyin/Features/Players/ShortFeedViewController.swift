@@ -1583,7 +1583,7 @@ final class ShortFeedViewController: UIViewController {
         dismiss(animated: true)
     }
 
-    private func presentQualityPicker(keepPosition: Bool, from anchor: UIView) {
+    private func presentQualityPicker(from anchor: UIView) {
         let qualities = pool.activeEngine?.state.session?.qualities ?? []
         guard qualities.count > 1 else {
             let currentLabel = qualities.first(where: \.active)?.label ?? qualities.first?.label ?? "自动"
@@ -1595,7 +1595,8 @@ final class ShortFeedViewController: UIViewController {
             let title = q.active ? "\(q.label)（当前）" : q.label
             sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
                 guard let self, !q.active else { return }
-                self.pool.activeEngine?.reopen({ $0.quality = q.id }, keepPosition: keepPosition)
+                self.pool.activeEngine?.switchQuality(q)
+                self.pool.reopenNeighbors(pages: self.poolEntries)
                 self.activeCell?.setDramaQualityLabel(q.label)
                 ToastPresenter.show("已切换至 \(q.label)", in: self)
             })
@@ -2330,7 +2331,7 @@ final class ShortFeedViewController: UIViewController {
         if let session = pool.activeEngine?.state.session, session.qualities.count > 1 {
             let activeLabel = session.qualities.first(where: \.active)?.label ?? session.qualities.first?.label ?? "默认"
             sheet.addAction(UIAlertAction(title: "清晰度（\(activeLabel)）", style: .default) { [weak self] _ in
-                self?.presentQualityPicker(keepPosition: !card.isLive, from: sourceView)
+                self?.presentQualityPicker(from: sourceView)
             })
         }
 
@@ -2538,7 +2539,7 @@ final class ShortFeedViewController: UIViewController {
                 title: activeLabel,
                 systemImage: "sparkles.tv"
             ) { [weak self] in
-                self?.presentQualityPicker(keepPosition: !card.isLive, from: sourceView)
+                self?.presentQualityPicker(from: sourceView)
             })
         }
 
@@ -2547,7 +2548,7 @@ final class ShortFeedViewController: UIViewController {
             extraActions.append(DouyinShareUtilityAction(
                 id: "speed",
                 title: "倍速 \(speedText)",
-                systemImage: "gauge.medium"
+                systemImage: compatSymbol("gauge.medium", fallback: "speedometer")
             ) { [weak self] in
                 self?.presentSpeedPicker(from: sourceView)
             })
@@ -2899,7 +2900,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             self?.presentDanmakuSettings()
         }
         cell.onTapDramaQuality = { [weak self] anchor in
-            self?.presentQualityPicker(keepPosition: true, from: anchor)
+            self?.presentQualityPicker(from: anchor)
         }
         cell.onTapDramaSpeed = { [weak self] anchor in
             self?.presentSpeedPicker(from: anchor)
@@ -2933,7 +2934,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             }
         }
         cell.onTapLiveQuality = { [weak self] anchor in
-            self?.presentQualityPicker(keepPosition: false, from: anchor)
+            self?.presentQualityPicker(from: anchor)
         }
         cell.onScrubStateChanged = { [weak self] scrubbing in
             guard let self else { return }

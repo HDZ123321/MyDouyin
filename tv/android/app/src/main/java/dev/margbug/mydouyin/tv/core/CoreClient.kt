@@ -131,6 +131,8 @@ class CoreClient(
     private val comicLongHttp by lazy { this.http.newBuilder().readTimeout(COMIC_INTERACTIVE_TIMEOUT_S, TimeUnit.SECONDS).build() }
     /** A netdisk site holds the play request for some 40 s while its QR code waits to be scanned (#1411). */
     private val tvboxPlayHttp by lazy { this.http.newBuilder().readTimeout(TVBOX_PLAY_TIMEOUT_S, TimeUnit.SECONDS).build() }
+    /** An import loads every subscription it adds, up to a hundred (#1514). */
+    private val tvboxImportHttp by lazy { this.http.newBuilder().readTimeout(TVBOX_IMPORT_TIMEOUT_S, TimeUnit.SECONDS).build() }
 
     /**
      * 重置内核连接: drops the calls still waiting for a slot and the idle sockets, so the next calls start on fresh
@@ -211,8 +213,9 @@ class CoreClient(
     suspend fun modes(): List<ModeInfo> = get<ModesResponse>(v1("modes")).modes
     suspend fun channels(mode: Mode): List<ChannelTab> = get<ChannelsResponse>(v1("modes", mode.id, "channels")).channels
 
-    /** Every tab [mode] has, hidden ones too (#753). */
-    suspend fun allChannels(mode: Mode): List<ChannelTab> = get<ChannelsResponse>(v1("modes", mode.id, "channels")).all
+    /** Every tab [mode] has, ones hidden in the core's settings too (#753). */
+    suspend fun allChannels(mode: Mode): List<ChannelTab> =
+        get<ChannelsResponse>(v1("modes", mode.id, "channels")).let { it.all.ifEmpty { it.channels } }
 
     /** 抖音私信 (#703); [refresh] reads the inbox again rather than the last read's. */
     suspend fun dmInbox(refresh: Boolean): DmInbox =
@@ -260,6 +263,9 @@ class CoreClient(
 
     suspend fun likeComment(mode: Mode, id: String, commentId: String, like: Boolean): CommentLikeResult =
         post(v1("modes", mode.id, "comments", "like"), CommentLikeRequest(id, commentId, like))
+
+    suspend fun translateComment(mode: Mode, text: String): String =
+        post<CommentTranslationText, CommentTranslationText>(v1("modes", mode.id, "comments", "translate"), CommentTranslationText(text)).text
 
     suspend fun emotes(mode: Mode): EmotePanel = get(v1("modes", mode.id, "emotes"))
 
@@ -406,11 +412,14 @@ class CoreClient(
 
     // --- hub history ---
 
-    /** The newest [limit] records, as many as the core's own default (#1116), of [mode] alone when given (#1117). */
-    suspend fun history(limit: Int = 500, mode: Mode? = null): HistoryResponse =
+    /** The newest [limit] records, or a device-only snapshot when [remote] is false. */
+    suspend fun history(limit: Int = 500, mode: Mode? = null, remote: Boolean = true): HistoryResponse =
         get<HistoryResponse>(
             v1("hub", "history").addQueryParameter("limit", limit.toString())
-                .apply { if (mode != null) addQueryParameter("mode", mode.id) },
+                .apply {
+                    if (mode != null) addQueryParameter("mode", mode.id)
+                    if (!remote) addQueryParameter("remote", "false")
+                },
         )
 
     suspend fun deleteHistory(source: Mode, id: String) {
@@ -426,12 +435,15 @@ class CoreClient(
 
     suspend fun tvboxSources(): TvboxSources = get(v1("tvbox", "sources"))
     suspend fun addSource(request: AddSourceRequest): AddSourceResult = post(v1("tvbox", "sources"), request)
+    suspend fun importSources(request: ImportSourcesRequest): ImportSourcesResult =
+        post(v1("tvbox", "sources", "import"), request, tvboxImportHttp)
     suspend fun deleteSource(id: String, kind: String) {
         send<Unit>("DELETE", v1("tvbox", "sources", id).addQueryParameter("kind", kind))
     }
     suspend fun activateSource(id: String) { post<Map<String, String>, Unit>(v1("tvbox", "sources", id, "activate"), emptyMap()) }
     suspend fun diskList(sourceId: String, path: String): List<DiskEntry> =
         get<DiskListing>(v1("tvbox", "disk", "list").addQueryParameter("sourceId", sourceId).addQueryParameter("path", path)).entries
+    suspend fun setTvboxSkip(rule: TvSkipRule): TvSkipRule = post(v1("tvbox", "skip"), rule)
     suspend fun liveGroups(): List<LiveGroup> = get<LiveGroups>(v1("tvbox", "live", "groups")).groups
 
     /** An empty [item] is where the book was left, else its first chapter. Literal
@@ -744,6 +756,7 @@ class CoreClient(
         private const val UPDATE_TIMEOUT_S = 40L
         private const val COMIC_INTERACTIVE_TIMEOUT_S = 125L
         private const val TVBOX_PLAY_TIMEOUT_S = 100L
+        private const val TVBOX_IMPORT_TIMEOUT_S = 240L
         private const val CLIENT_DIAG_MAX = 25
 
         private fun diagActionFor(method: String, path: String): String? = when {

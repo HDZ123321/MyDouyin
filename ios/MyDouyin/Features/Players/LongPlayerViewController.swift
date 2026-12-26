@@ -79,7 +79,7 @@ final class LongPlayerViewController: UIViewController {
     private var fillsScreen = false
     private var danmakuSessionId = ""
     private var lastPlayingVisual: Bool?
-    /// Extra live streams of the grid, by room index; the main `engine` plays the room it opened with.
+    /// Extra live streams of the grid, by room index; the main `engine` plays another of its rooms.
     private var extraLiveEngines: [Int: PlaybackEngine] = [:]
     private var liveTileHosts: [Int: UIView] = [:]
     private var liveTileArt: [Int: MediaArtworkView] = [:]
@@ -93,10 +93,24 @@ final class LongPlayerViewController: UIViewController {
     // Live multi-grid state
     private var liveLayout: LiveGridLayout
     var liveRooms: [MediaCard] = []
+    /// The live rooms of the list this one was opened from.
+    private let liveList: [MediaCard]
+    /// How many rooms the layout shows; the free places take a room from 添加直播间.
+    private var liveTileCount: Int {
+        switch liveLayout {
+        case .single: return 1
+        case .split: return 3
+        case .quad: return 4
+        }
+    }
     var activeLiveTileIndex: Int = 0
 
-    // Portrait lower tab state: 0 = 简介, 1 = 评论
-    private var activeTabIndex: Int = 0
+    // Portrait lower tab state: 0 = 简介, 1 = 评论 or 弹幕, 2 = 关注 (live only)
+    private var activeTabIndex: Int = 0 {
+        didSet {
+            if activeTabIndex == 2, oldValue != 2 { liveRoomsPage?.reload() }
+        }
+    }
     private var comments: [CommentItem] = []
 
     // MARK: - Stage Views
@@ -263,6 +277,7 @@ final class LongPlayerViewController: UIViewController {
     private let tabUnderline = UIView()
     private var tabUnderlineCenterX: NSLayoutConstraint!
     private var tabUnderlineWidth: NSLayoutConstraint!
+    private var tabButtonsBeforePill: NSLayoutConstraint!
     private let danmakuPillControl = UIControl()
     private let danmakuPillLabel = UILabel()
     private let danmakuPillIcon = UIImageView()
@@ -272,6 +287,8 @@ final class LongPlayerViewController: UIViewController {
     private let introContentStack = UIStackView()
     private let commentsScrollView = UIScrollView()
     private let commentsContentStack = UIStackView()
+    /// 关注 of the live player: a tap changes the room without covering the picture (#1580).
+    private var liveRoomsPage: LiveRoomPickerViewController?
     private var lastTabsPagingWidth: CGFloat = 0
     private var isProgrammaticTabScroll = false
     private var isSyncingTabPagingOffset = false
@@ -364,12 +381,13 @@ final class LongPlayerViewController: UIViewController {
         routeOptions.filter { $0.id != "season" }
     }
 
-    var useGrid: Bool { isLiveMode && liveLayout != .single && liveRooms.count >= 2 }
+    var useGrid: Bool { isLiveMode && liveLayout != .single }
 
     // MARK: - Init
 
-    init(card: MediaCard, episodeIndex: Int?, multiLive: Bool, store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil, initialTab: Int = 0) {
+    init(card: MediaCard, episodeIndex: Int?, multiLive: Bool, liveList: [MediaCard] = [], store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil, initialTab: Int = 0) {
         self.card = card
+        self.liveList = liveList.filter(\.isLiveRoomOnAir)
         self.portraitCollapseCardId = card.id
         let resolvedEpisode = episodeIndex ?? (card.episode > 0 ? card.episode - 1 : 0)
         self.episodeIndex = max(0, resolvedEpisode)
@@ -394,8 +412,9 @@ final class LongPlayerViewController: UIViewController {
             }
             self.liveRooms = Array(rooms.prefix(4))
             self.activeLiveTileIndex = self.liveRooms.firstIndex(where: { $0.id == card.id }) ?? 0
-        } else if card.source == .live || multiLive {
+        } else if isLiveMode || multiLive {
             self.liveRooms = [card]
+            fillLiveRooms(from: self.liveList)
         }
     }
 
@@ -664,7 +683,8 @@ final class LongPlayerViewController: UIViewController {
     }
 
     private func splitPanelWidth(for totalWidth: CGFloat) -> CGFloat {
-        min(400, max(320, round(totalWidth * 0.34)))
+        let width = min(400, max(320, round(totalWidth * 0.34)))
+        return isLiveMode ? round(width * 0.65) : width
     }
 
     /// A phone turned sideways plays full screen; an iPad or Mac window in landscape shows a split layout unless fullscreen is toggled.
@@ -1382,11 +1402,11 @@ final class LongPlayerViewController: UIViewController {
         tabButtonsStack.axis = .horizontal
         tabButtonsStack.alignment = .center
         tabButtonsStack.distribution = .fill
-        tabButtonsStack.spacing = 24
+        tabButtonsStack.spacing = isLiveMode ? 16 : 24
         tabButtonsStack.translatesAutoresizingMaskIntoConstraints = false
         tabBarContainer.addSubview(tabButtonsStack)
 
-        for idx in 0..<2 {
+        for idx in 0..<(isLiveMode ? 3 : 2) {
             let btn = UIButton(type: .custom)
             btn.tag = idx
             btn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 2, bottom: 10, right: 2)
@@ -1491,6 +1511,30 @@ final class LongPlayerViewController: UIViewController {
 
         setupInlineCommentFooter()
 
+        let lastPage: UIView
+        if isLiveMode {
+            let page = makeLiveRoomPicker { [weak self] room in
+                guard let self else { return }
+                self.pickLiveRoom(room, for: self.activeLiveTileIndex)
+            }
+            addChild(page)
+            page.view.backgroundColor = PlayerPalette.panelBg
+            page.view.translatesAutoresizingMaskIntoConstraints = false
+            tabsPagingScrollView.addSubview(page.view)
+            page.didMove(toParent: self)
+            NSLayoutConstraint.activate([
+                page.view.topAnchor.constraint(equalTo: tabsPagingScrollView.contentLayoutGuide.topAnchor),
+                page.view.leadingAnchor.constraint(equalTo: commentsScrollView.trailingAnchor),
+                page.view.widthAnchor.constraint(equalTo: tabsPagingScrollView.frameLayoutGuide.widthAnchor),
+                page.view.heightAnchor.constraint(equalTo: tabsPagingScrollView.frameLayoutGuide.heightAnchor),
+            ])
+            liveRoomsPage = page
+            lastPage = page.view
+        } else {
+            lastPage = commentsScrollView
+        }
+        tabButtonsBeforePill = tabButtonsStack.trailingAnchor.constraint(lessThanOrEqualTo: danmakuPillControl.leadingAnchor, constant: -10)
+
         stageSplitTrailing = stageContainer.trailingAnchor.constraint(equalTo: portraitDetailContainer.leadingAnchor)
         detailPortraitTop = portraitDetailContainer.topAnchor.constraint(equalTo: stageContainer.bottomAnchor)
         detailPortraitLeading = portraitDetailContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor)
@@ -1518,7 +1562,7 @@ final class LongPlayerViewController: UIViewController {
 
             tabButtonsStack.leadingAnchor.constraint(equalTo: tabBarContainer.leadingAnchor, constant: Theme.Space.lg),
             tabButtonsStack.centerYAnchor.constraint(equalTo: tabBarContainer.centerYAnchor),
-            tabButtonsStack.trailingAnchor.constraint(lessThanOrEqualTo: danmakuPillControl.leadingAnchor, constant: -10),
+            tabButtonsBeforePill,
 
             danmakuPillControl.trailingAnchor.constraint(equalTo: tabBarContainer.trailingAnchor, constant: -Theme.Space.lg),
             danmakuPillControl.centerYAnchor.constraint(equalTo: tabBarContainer.centerYAnchor),
@@ -1558,7 +1602,7 @@ final class LongPlayerViewController: UIViewController {
             commentsScrollView.topAnchor.constraint(equalTo: tabsPagingScrollView.contentLayoutGuide.topAnchor),
             commentsScrollView.bottomAnchor.constraint(equalTo: tabsPagingScrollView.contentLayoutGuide.bottomAnchor),
             commentsScrollView.leadingAnchor.constraint(equalTo: introScrollView.trailingAnchor),
-            commentsScrollView.trailingAnchor.constraint(equalTo: tabsPagingScrollView.contentLayoutGuide.trailingAnchor),
+            lastPage.trailingAnchor.constraint(equalTo: tabsPagingScrollView.contentLayoutGuide.trailingAnchor),
             commentsScrollView.widthAnchor.constraint(equalTo: tabsPagingScrollView.frameLayoutGuide.widthAnchor),
             commentsScrollView.heightAnchor.constraint(equalTo: tabsPagingScrollView.frameLayoutGuide.heightAnchor),
 
@@ -1585,9 +1629,9 @@ final class LongPlayerViewController: UIViewController {
             shouldBegin: { [weak self] gesture in
                 guard let self, !self.isFullscreen, !self.isScreenLocked else { return false }
                 let startInView = self.panStartLocation(of: gesture, in: self.view)
-                // On 评论 tab (tab 1), swiping left-to-right in the paging area returns to 简介 tab first.
+                // Past 简介, swiping left-to-right in the paging area returns to the tab before first.
                 let startInPager = self.view.convert(startInView, to: self.tabsPagingScrollView)
-                if self.activeTabIndex == 1 && self.tabsPagingScrollView.bounds.contains(startInPager) {
+                if self.activeTabIndex > 0 && self.tabsPagingScrollView.bounds.contains(startInPager) {
                     return false
                 }
                 // Never steal horizontal scrub gestures from the visible video scrubber thumb near x = 0.
@@ -2277,6 +2321,7 @@ final class LongPlayerViewController: UIViewController {
             stageEpisodePill.configure(text: liveText, fill: Theme.positive, ink: .white)
             stageEpisodePill.isHidden = false
             liveGridButton.isHidden = false
+            liveRoomsPage?.onScreen = liveRoomsOnScreen
             scrubber.isHidden = true
             liveScrubSpacer.isHidden = false
             scrubRow.isHidden = true
@@ -2325,7 +2370,8 @@ final class LongPlayerViewController: UIViewController {
         defer { syncLiveEngines() }
         guard useGrid else { return }
 
-        let rooms = Array(liveRooms.prefix(liveLayout == .quad ? 4 : 3))
+        let rooms = Array(liveRooms.prefix(liveTileCount))
+        let free = (rooms.count..<max(rooms.count, liveTileCount)).map { (index: $0, tile: makeFreeLiveTile(index: $0)) }
 
         if liveLayout == .quad {
             let vStack = UIStackView()
@@ -2353,6 +2399,7 @@ final class LongPlayerViewController: UIViewController {
                     bottomRow.addArrangedSubview(tile)
                 }
             }
+            for (idx, tile) in free { (idx < 2 ? topRow : bottomRow).addArrangedSubview(tile) }
             vStack.addArrangedSubview(topRow)
             vStack.addArrangedSubview(bottomRow)
 
@@ -2379,6 +2426,7 @@ final class LongPlayerViewController: UIViewController {
             for (idx, room) in rooms.enumerated() where idx != activeLiveTileIndex % rooms.count {
                 sideStack.addArrangedSubview(makeLiveGridTile(room: room, index: idx))
             }
+            for (_, tile) in free { sideStack.addArrangedSubview(tile) }
 
             hStack.addArrangedSubview(mainTile)
             hStack.addArrangedSubview(sideStack)
@@ -2391,6 +2439,22 @@ final class LongPlayerViewController: UIViewController {
                 mainTile.widthAnchor.constraint(equalTo: hStack.widthAnchor, multiplier: 0.65),
             ])
         }
+    }
+
+    /// A place of the grid with no room yet: a tap picks one for it.
+    private func makeFreeLiveTile(index: Int) -> UIView {
+        let button = UIButton(configuration: .plain())
+        button.configuration?.image = UIImage(systemName: "plus")
+        button.configuration?.imagePlacement = .top
+        button.configuration?.imagePadding = 6
+        button.configuration?.attributedTitle = AttributedString(
+            "添加直播间", attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 12, weight: .medium)])
+        )
+        button.configuration?.baseForegroundColor = UIColor(white: 1.0, alpha: 0.72)
+        button.backgroundColor = UIColor(white: 0.08, alpha: 1)
+        button.accessibilityIdentifier = "longPlayer.liveAdd"
+        button.addAction(UIAction { [weak self] _ in self?.presentLiveRoomPicker(for: index) }, for: .touchUpInside)
+        return button
     }
 
     private func makeLiveGridTile(room: MediaCard, index: Int) -> UIControl {
@@ -2478,7 +2542,9 @@ final class LongPlayerViewController: UIViewController {
 
         let showDanmakuPill = session?.danmaku.supported
             ?? ([.bili, .renren, .live].contains(card.source) || card.source.capabilities.contains(.danmaku))
-        danmakuPillControl.isHidden = !showDanmakuPill
+        // A live room's side panel is too narrow for it; the player's own bar has the switch.
+        danmakuPillControl.isHidden = !showDanmakuPill || (isLiveMode && currentStageLayoutMode == .landscapeSplit)
+        tabButtonsBeforePill.isActive = !danmakuPillControl.isHidden
         danmakuPillLabel.text = store.settings.danmakuEnabled ? "弹幕已开" : "弹幕已关"
         danmakuPillLabel.textColor = store.settings.danmakuEnabled ? Theme.textSecondary : Theme.textTertiary
         danmakuPillIcon.image = makeDanmakuBadgeIcon(enabled: store.settings.danmakuEnabled, accent: accentColor)
@@ -2580,7 +2646,7 @@ final class LongPlayerViewController: UIViewController {
                     self?.applyPlaybackSpeed(rate)
                 }
             }
-            actions.append(UIMenu(title: "播放倍速 · \(formatSpeed(playbackSpeed))", image: UIImage(systemName: "gauge.with.dots.needle.67percent"), children: speedItems))
+            actions.append(UIMenu(title: "播放倍速 · \(formatSpeed(playbackSpeed))", image: UIImage(systemName: compatSymbol("gauge.with.dots.needle.67percent", fallback: "speedometer")), children: speedItems))
 
             let tracks = session?.subtitles ?? []
             if !tracks.isEmpty {
@@ -2632,7 +2698,7 @@ final class LongPlayerViewController: UIViewController {
 
             actions.append(UIAction(
                 title: store.settings.autoplayNext ? "关闭自动连播" : "开启自动连播",
-                image: UIImage(systemName: "play.square.stack")
+                image: UIImage(systemName: compatSymbol("play.square.stack", fallback: "rectangle.stack.badge.play"))
             ) { [weak self] _ in
                 guard let self else { return }
                 self.store.settings.autoplayNext.toggle()
@@ -2826,13 +2892,22 @@ final class LongPlayerViewController: UIViewController {
             ))
         }
         tabButtons[1].setAttributedTitle(commentsTitle, for: .normal)
+        if let page = liveRoomsPage {
+            let selected = activeTabIndex == 2
+            tabButtons[2].setAttributedTitle(NSAttributedString(
+                string: page.title ?? "",
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 15, weight: selected ? .semibold : .regular),
+                    .foregroundColor: selected ? activeInk : idleInk,
+                ]
+            ), for: .normal)
+        }
         tabUnderline.backgroundColor = activeInk
     }
 
     private func updateTabUnderline(animated: Bool) {
         guard tabButtons.indices.contains(activeTabIndex), !tabButtons[activeTabIndex].isHidden else { return }
-        let progress: CGFloat = activeTabIndex == 0 ? 0 : 1
-        updateTabUnderline(progress: progress)
+        updateTabUnderline(progress: CGFloat(activeTabIndex))
         if animated {
             UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
                 self.tabBarContainer.layoutIfNeeded()
@@ -2842,11 +2917,12 @@ final class LongPlayerViewController: UIViewController {
 
     private func updateTabUnderline(progress: CGFloat) {
         guard tabButtons.count >= 2 else { return }
-        let btn0 = tabButtons[0]
+        let from = min(Int(progress), tabButtons.count - 2)
+        let btn0 = tabButtons[from]
         guard btn0.bounds.width > 0 else { return }
         let rect0 = btn0.convert(btn0.bounds, to: tabBarContainer)
-        let w0: CGFloat = 22
-        let btn1 = tabButtons[1]
+        let w0: CGFloat = from == 0 ? 22 : min(max(rect0.width * 0.56, 26), 44)
+        let btn1 = tabButtons[from + 1]
         if btn1.isHidden || btn1.bounds.width <= 0 {
             tabUnderlineWidth.constant = w0
             tabUnderlineCenterX.constant = rect0.midX
@@ -2854,7 +2930,7 @@ final class LongPlayerViewController: UIViewController {
         }
         let rect1 = btn1.convert(btn1.bounds, to: tabBarContainer)
         let w1: CGFloat = min(max(rect1.width * 0.56, 26), 44)
-        let t = max(0, min(1, progress))
+        let t = max(0, min(1, progress - CGFloat(from)))
         tabUnderlineCenterX.constant = rect0.midX + (rect1.midX - rect0.midX) * t
         tabUnderlineWidth.constant = w0 + (w1 - w0) * t
     }
@@ -4600,8 +4676,12 @@ final class LongPlayerViewController: UIViewController {
             return
         }
         let episode = currentEpisodes.first { $0.index == episodeIndex }
-        engine.open(PlaybackRequest(card: card, episodeIndex: episodeIndex, episodeId: episode?.id ?? ""), startAt: startAt)
-        mount(engine.videoView, in: videoHost)
+        engine.open(PlaybackRequest(card: card, episodeIndex: episodeIndex, episodeId: episode?.id ?? "", keepLive: useGrid), startAt: startAt)
+        if useGrid {
+            syncLiveEngines()
+        } else {
+            mount(engine.videoView, in: videoHost)
+        }
     }
 
     private func mount(_ video: UIView, in host: UIView) {
@@ -4771,6 +4851,7 @@ final class LongPlayerViewController: UIViewController {
         if session.danmaku.isLive {
             danmakuEngine.onReceiveLiveItem = { [weak self] item in
                 guard let self else { return }
+                self.danmakuEngine.overlay.scheduler.pushLive(item, nowSec: CACurrentMediaTime())
                 self.liveChatItems.append(item)
                 if self.liveChatItems.count > 60 {
                     self.liveChatItems.removeFirst(self.liveChatItems.count - 60)
@@ -4961,29 +5042,88 @@ final class LongPlayerViewController: UIViewController {
 
     // MARK: - Live grid
 
-    /// The live rooms next to this one, from the core's live feed.
+    /// Takes `rooms` into the grid's free places.
+    private func fillLiveRooms(from rooms: [MediaCard]) {
+        for room in rooms where liveRooms.count < 4 && !liveRooms.contains(where: { $0.id == room.id }) {
+            liveRooms.append(room)
+        }
+    }
+
+    /// Fills what the list this room was opened from left free with MyLive's rooms on air.
     private func loadLiveRooms() {
-        guard let repository = store.coreRepository else { return }
-        let target = card
+        guard let repository = store.coreRepository, liveRooms.count < 4 else { return }
         Task { [weak self] in
             guard let channels = try? await repository.channels(for: .live),
                   let channel = channels.first(where: { $0.kind == .live })?.id ?? channels.first?.id,
                   let page = try? await repository.feed(mode: .live, channelId: channel, cursor: "", filter: [:]) else { return }
-            let others = (page.snapshot.gridItems + page.snapshot.shelves.flatMap(\.items))
-                .filter { $0.id != target.id }
-            guard let self, !others.isEmpty else { return }
-            var seen = Set<String>()
-            self.liveRooms = [target] + others.filter { seen.insert($0.id).inserted }.prefix(3)
-            self.activeLiveTileIndex = self.liveRooms.firstIndex(where: { $0.id == self.card.id }) ?? 0
+            guard let self else { return }
+            let had = self.liveRooms.count
+            self.fillLiveRooms(from: (page.snapshot.gridItems + page.snapshot.shelves.flatMap(\.items)).filter(\.isLiveRoomOnAir))
+            guard self.liveRooms.count > had else { return }
             self.refreshStageContent()
             self.rebuildInfoTab()
         }
     }
 
+    private var liveRoomsOnScreen: Set<String> {
+        Set(useGrid ? liveRooms.prefix(liveTileCount).map(\.id) : [card.id])
+    }
+
+    /// MyLive's player lists who one follows first; another site's live channels, the list they came from.
+    private func makeLiveRoomPicker(onPick: @escaping (MediaCard) -> Void) -> LiveRoomPickerViewController {
+        let followsFirst = card.source == .live
+        let picker = LiveRoomPickerViewController(
+            liveList: liveList, followsFirst: followsFirst, onScreen: liveRoomsOnScreen, store: store, onPick: onPick
+        )
+        picker.title = followsFirst ? "关注" : "频道"
+        return picker
+    }
+
+    /// 添加直播间 for the free place `index` of the grid (#1508).
+    private func presentLiveRoomPicker(for index: Int) {
+        let picker = makeLiveRoomPicker { [weak self] room in
+            self?.dismiss(animated: true)
+            self?.pickLiveRoom(room, for: index)
+            self?.scheduleAutoHideHUD()
+        }
+        picker.title = "添加直播间"
+        picker.reload()
+        picker.navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: "完成", style: .done, target: self, action: #selector(didDismissPresentedSheet)
+        )
+        let nav = UINavigationController(rootViewController: picker)
+        nav.overrideUserInterfaceStyle = store.settings.appearance.resolvedInterfaceStyle
+        nav.modalPresentationStyle = .pageSheet
+        if let sheet = nav.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = 16
+        }
+        hudHideTimer?.invalidate()
+        present(nav, animated: true)
+    }
+
+    /// Puts `room` at place `index` and hears it. One already in the grid trades places with it, so
+    /// no room plays twice.
+    func pickLiveRoom(_ room: MediaCard, for index: Int) {
+        guard room.id != card.id else { return }
+        var place = index
+        if let at = liveRooms.firstIndex(where: { $0.id == room.id }) {
+            if index < liveRooms.count { liveRooms.swapAt(at, index) } else { place = at }
+        } else if index < liveRooms.count {
+            liveRooms[index] = room
+        } else {
+            place = liveRooms.count
+            liveRooms.append(room)
+        }
+        showLiveTile(place)
+    }
+
     private func tileEngine(_ index: Int) -> PlaybackEngine? {
         guard liveRooms.indices.contains(index) else { return nil }
         if engine.request?.card.id == liveRooms[index].id { return engine }
-        return extraLiveEngines[index]
+        guard let extra = extraLiveEngines[index], extra.request?.card.id == liveRooms[index].id else { return nil }
+        return extra
     }
 
     /// One live stream per visible tile (`keepLive` keeps them all open in the core); only the
@@ -5000,18 +5140,25 @@ final class LongPlayerViewController: UIViewController {
             startDanmakuIfNeeded()
             return
         }
+        guard engine.request != nil else { return } // startStream comes back here
         stopDanmaku()
-        let rooms = Array(liveRooms.prefix(liveLayout == .quad ? 4 : 3))
+        let rooms = Array(liveRooms.prefix(liveTileCount))
+        if !rooms.contains(where: { $0.id == engine.request?.card.id }), rooms.indices.contains(activeLiveTileIndex) {
+            // The main engine's room has left the grid: it takes the one now heard.
+            engine.open(PlaybackRequest(card: rooms[activeLiveTileIndex], keepLive: true))
+        }
         let mainId = engine.request?.card.id
+        // By room, not place: rooms trade places without opening again.
+        var spare = Array(extraLiveEngines.values)
+        extraLiveEngines.removeAll()
         for (index, room) in rooms.enumerated() {
             let tile: PlaybackEngine
             if room.id == mainId {
-                extraLiveEngines.removeValue(forKey: index)?.close()
                 tile = engine
-            } else if let existing = extraLiveEngines[index], existing.request?.card.id == room.id {
-                tile = existing
+            } else if let at = spare.firstIndex(where: { $0.request?.card.id == room.id }) {
+                tile = spare.remove(at: at)
+                extraLiveEngines[index] = tile
             } else {
-                extraLiveEngines[index]?.close()
                 let extra = PlaybackEngine(store: store)
                 extra.isShortForm = false
                 extra.allowsAutomaticPiP = false
@@ -5025,9 +5172,7 @@ final class LongPlayerViewController: UIViewController {
             tile.isMuted = index != activeLiveTileIndex
             if let host = liveTileHosts[index] { mount(tile.videoView, in: host) }
         }
-        for index in extraLiveEngines.keys where index >= rooms.count {
-            extraLiveEngines.removeValue(forKey: index)?.close()
-        }
+        spare.forEach { $0.close() }
         refreshTileCovers()
     }
 
@@ -5644,18 +5789,24 @@ final class LongPlayerViewController: UIViewController {
     @objc private func didTapCycleLiveGrid() {
         let all = LiveGridLayout.allCases
         let nextIdx = ((all.firstIndex(of: liveLayout) ?? 0) + 1) % all.count
-        liveLayout = all[nextIdx]
-        store.setLiveGridLayout(liveLayout)
-        refreshStageContent()
-        rebuildInfoTab()
+        setLiveLayout(all[nextIdx])
         ToastPresenter.show("直播布局：\(liveLayout.rawValue)", in: self)
     }
 
     @objc private func didSelectLiveLayoutButton(_ sender: UIButton) {
         let all = LiveGridLayout.allCases
         guard all.indices.contains(sender.tag) else { return }
-        liveLayout = all[sender.tag]
-        store.setLiveGridLayout(liveLayout)
+        setLiveLayout(all[sender.tag])
+    }
+
+    private func setLiveLayout(_ layout: LiveGridLayout) {
+        liveLayout = layout
+        store.setLiveGridLayout(layout)
+        // The room heard stays on screen when the places it had are gone.
+        if useGrid, activeLiveTileIndex >= liveTileCount {
+            liveRooms.swapAt(0, activeLiveTileIndex)
+            activeLiveTileIndex = 0
+        }
         refreshStageContent()
         rebuildInfoTab()
     }
@@ -5666,8 +5817,14 @@ final class LongPlayerViewController: UIViewController {
             setHUDVisible(!isHUDVisible)
             return
         }
-        activeLiveTileIndex = sender.tag
-        card = liveRooms[sender.tag]
+        showLiveTile(sender.tag)
+    }
+
+    /// Hears room `index` and turns the page to it.
+    private func showLiveTile(_ index: Int) {
+        activeLiveTileIndex = index
+        card = liveRooms[index]
+        stopDanmaku() // the room before's would fly over this one until it has a session
         resetPortraitCollapseProgress()
         detail = store.coreRepository == nil ? store.repository.detail(for: card) : Self.emptyDetail(for: card)
         comments = detail.comments
@@ -5682,7 +5839,7 @@ final class LongPlayerViewController: UIViewController {
         commentsUnsupported = false
         liveChatItems.removeAll()
         isFollowed = detail.followed
-        actions = tileEngine(sender.tag)?.state.session?.actions
+        actions = tileEngine(index)?.state.session?.actions
         isDescriptionExpanded = false
         loadDetail()
         refreshStageContent()
@@ -5863,7 +6020,7 @@ final class LongPlayerViewController: UIViewController {
             onSelectQuality: { [weak self] index in
                 guard let self, qualities.indices.contains(index), !qualities[index].active else { return }
                 let quality = qualities[index]
-                self.engine.reopen({ $0.quality = quality.id }, keepPosition: true)
+                self.engine.switchQuality(quality)
                 ToastPresenter.show("画质切换为 \(quality.label)", in: self)
             },
             onSelectAudioQuality: { [weak self] index in
@@ -6077,10 +6234,10 @@ final class LongPlayerViewController: UIViewController {
     }
 
     @objc private func didTapPortraitTab(_ sender: UIButton) {
-        let idx = max(0, min(1, sender.tag))
+        let idx = sender.tag
         if idx == 1 && !isLiveMode && commentsUnsupported { return }
         if idx == activeTabIndex {
-            let targetScroll = idx == 0 ? introScrollView : commentsScrollView
+            guard let targetScroll = [introScrollView, commentsScrollView, liveRoomsPage?.tableView][idx] else { return }
             targetScroll.setContentOffset(CGPoint(x: 0, y: -targetScroll.adjustedContentInset.top), animated: true)
             return
         }
@@ -6193,7 +6350,7 @@ final class LongPlayerViewController: UIViewController {
             onSelectQuality: { [weak self] index in
                 guard let self, let qualities = self.session?.qualities, qualities.indices.contains(index), !qualities[index].active else { return }
                 let quality = qualities[index]
-                self.engine.reopen({ $0.quality = quality.id }, keepPosition: true)
+                self.engine.switchQuality(quality)
                 ToastPresenter.show("画质切换为 \(quality.label)", in: self)
             },
             onSelectAudioQuality: { [weak self] index in
@@ -6448,7 +6605,7 @@ extension LongPlayerViewController: UIScrollViewDelegate {
             guard !isSyncingTabPagingOffset else { return }
             let width = scrollView.bounds.width
             guard width > 0 else { return }
-            let progress = max(0, min(1, scrollView.contentOffset.x / width))
+            let progress = max(0, min(CGFloat(tabButtons.count - 1), scrollView.contentOffset.x / width))
             updateTabUnderline(progress: progress)
             updateCommentFooterForTabSwipe(progress: progress)
             if progress > 0.12 {
@@ -6462,7 +6619,7 @@ extension LongPlayerViewController: UIScrollViewDelegate {
                 }
             }
             if !isProgrammaticTabScroll {
-                let targetTab = progress > 0.5 ? 1 : 0
+                let targetTab = Int(progress.rounded())
                 if targetTab != activeTabIndex {
                     activeTabIndex = targetTab
                     refreshPortraitTabAppearance()
@@ -6536,7 +6693,7 @@ extension LongPlayerViewController: UIScrollViewDelegate {
         let width = tabsPagingScrollView.bounds.width
         if width > 0 {
             let page = Int(round(tabsPagingScrollView.contentOffset.x / width))
-            activeTabIndex = max(0, min(1, page))
+            activeTabIndex = max(0, min(tabButtons.count - 1, page))
         }
         hasBuiltLiveChatForCurrentSwipe = false
         if activeTabIndex == 1 {

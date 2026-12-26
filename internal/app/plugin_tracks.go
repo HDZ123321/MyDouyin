@@ -532,7 +532,7 @@ func (a *app) pluginLoadSubtitleTrack(p *pluginApp, pl *pluginPlayer, idx int) {
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
-			a.post(func() {
+			a.postTab(p, func() {
 				if a.pluginAlive(p) && p.player == pl && pl.subGen == gen {
 					pl.subLoading = false
 				}
@@ -544,7 +544,7 @@ func (a *app) pluginLoadSubtitleTrack(p *pluginApp, pl *pluginPlayer, idx int) {
 		}
 		resp, err := hc.Do(req)
 		if err != nil {
-			a.post(func() {
+			a.postTab(p, func() {
 				if a.pluginAlive(p) && p.player == pl && pl.subGen == gen {
 					pl.subLoading = false
 				}
@@ -553,7 +553,7 @@ func (a *app) pluginLoadSubtitleTrack(p *pluginApp, pl *pluginPlayer, idx int) {
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			a.post(func() {
+			a.postTab(p, func() {
 				if a.pluginAlive(p) && p.player == pl && pl.subGen == gen {
 					pl.subLoading = false
 				}
@@ -565,7 +565,7 @@ func (a *app) pluginLoadSubtitleTrack(p *pluginApp, pl *pluginPlayer, idx int) {
 		if err == nil {
 			cues = parsePluginSubtitle(string(body), format)
 		}
-		a.post(func() {
+		a.postTab(p, func() {
 			if !a.pluginAlive(p) || p.player != pl || pl.subGen != gen {
 				return
 			}
@@ -614,7 +614,7 @@ func (a *app) pluginSubtitleOverlay(c *ui.Context, p *pluginApp, pl *pluginPlaye
 		size := a.subtitleFont(stage.H)
 		ui.Box(c.Key("pl-"+pl.pluginID+"-subtitle-pill")).MaxWidth(size*44).Padding(size*0.38, size*0.85).Radius(10).
 			Background(ui.RGBA(0, 0, 0, 0.62)).PassThrough().Children(func() {
-			rawText(c, text).FontSize(size).FontWeight(600).TextColor(white).MaxLines(3).TextAlign(ui.Center).PassThrough()
+			rawText(c, text).FontSize(size).FontWeight(boldWeight(600)).TextColor(white).MaxLines(3).TextAlign(ui.Center).PassThrough()
 		})
 	})
 }
@@ -654,7 +654,7 @@ func (a *app) pluginAudioMenu(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 					row.Background(vid.press)
 				}
 				row.Children(func() {
-					rawText(c, lbl).FontSize(12.5).FontWeight(onOff(on, 700, 500)).
+					rawText(c, lbl).FontSize(12.5).FontWeight(boldWeight(onOff(on, 700, 500))).
 						TextColor(onOff(on, vid.accent, vid.text)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 				})
 				if row.Clicked() && !on {
@@ -680,7 +680,7 @@ func (a *app) pluginAudioMenu(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 				row.Background(vid.press)
 			}
 			row.Children(func() {
-				rawText(c, lbl).FontSize(12.5).FontWeight(onOff(on, 700, 500)).
+				rawText(c, lbl).FontSize(12.5).FontWeight(boldWeight(onOff(on, 700, 500))).
 					TextColor(onOff(on, vid.accent, vid.text)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 			})
 			if row.Clicked() && !on {
@@ -731,7 +731,7 @@ func (a *app) pluginSelectMKVAudioTrack(p *pluginApp, pl *pluginPlayer, trackNum
 			OneReader:  transcoded,
 		}
 		mediaPlayers, err := a.openPluginResolvedStream(ctx, rawURL, urlKind, false, isAudioCard, opts, native)
-		a.post(func() {
+		a.postTab(p, func() {
 			if !a.pluginAlive(p) || p.player != pl || pl.loadGen != gen || ctx.Err() != nil {
 				mediaPlayers.close()
 				cancel()
@@ -839,7 +839,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 			}
 		}
 
-		a.post(func() {
+		a.postTab(p, func() {
 			if !a.pluginAlive(p) || p.player != pl || pl.loadGen != gen || ctx.Err() != nil {
 				mediaPlayers.close()
 				cancel()
@@ -901,7 +901,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 // pluginEmitPlayProgress asynchronously reports a playback lifecycle or
 // position event to plugins implementing plugin.PlayProgressReporter.
 func (a *app) pluginEmitPlayProgress(p *pluginApp, pl *pluginPlayer, event string, pos, dur time.Duration, paused bool) {
-	if a == nil || p == nil || pl == nil || p.inst == nil || a.incognito {
+	if a == nil || p == nil || pl == nil || p.inst == nil || a.incognitoFor(p.hubSource()) {
 		return
 	}
 	if !p.hasCap(plugin.CapPlayProgress) {

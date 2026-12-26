@@ -39,6 +39,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         case hongguoCompactRows(title: String?, items: [MediaCard])
         case landscapeGrid(title: String?, items: [MediaCard])
         case liveGrid(title: String?, items: [MediaCard])
+        /// MyLive's rooms as a list (#1579).
+        case liveRows(title: String?, items: [MediaCard])
         case bookRows(title: String?, items: [MediaCard])
         case audioRows(title: String?, items: [MediaCard])
         /// A note community's two columns, each card at its cover's own shape.
@@ -66,6 +68,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             case .hongguoCompactRows(_, let items): return items.count
             case .landscapeGrid(_, let items): return items.count
             case .liveGrid(_, let items): return items.count
+            case .liveRows(_, let items): return items.count
             case .bookRows(_, let items): return items.count
             case .audioRows(_, let items): return items.count
             case .waterfall(_, let items): return items.count
@@ -87,6 +90,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                  .hongguoCompactRows(let title, _),
                  .landscapeGrid(let title, _),
                  .liveGrid(let title, _),
+                 .liveRows(let title, _),
                  .bookRows(let title, _),
                  .audioRows(let title, _),
                  .waterfall(let title, _):
@@ -110,6 +114,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                  .hongguoCompactRows(_, let items),
                  .landscapeGrid(_, let items),
                  .liveGrid(_, let items),
+                 .liveRows(_, let items),
                  .bookRows(_, let items),
                  .audioRows(_, let items),
                  .waterfall(_, let items),
@@ -134,6 +139,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                  .hongguoCompactRows(_, let items),
                  .landscapeGrid(_, let items),
                  .liveGrid(_, let items),
+                 .liveRows(_, let items),
                  .bookRows(_, let items),
                  .audioRows(_, let items),
                  .waterfall(_, let items),
@@ -192,6 +198,11 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             heights[column] += itemHeight + gutter * 1.5
             return frame
         }
+    }
+
+    /// MyLive's cards on an iPad are a third smaller than its video cards, or more (#1579).
+    static func liveGridColumns(width: CGFloat) -> Int {
+        width >= 960 ? 5 : (width >= 700 ? 4 : (width >= 500 ? 3 : 2))
     }
 
     /// How a mode's browse page is composed, from what the mode serves and how it lays out.
@@ -541,6 +552,9 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             }
         } else {
             refreshVisibleHeroCollectionStates()
+        }
+        if let key = currentFeedKey, Self.isHongguoTrack(key), feedStates[key]?.items.contains(where: { !$0.updateText.isEmpty }) == true {
+            loadFeed(key, reset: true) // a drama opened since has no update left to show (#1578)
         }
         syncPresentationChrome(animated: animated)
         refreshBottomOverlayInset()
@@ -1108,6 +1122,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         collectionView.register(XTimelinePostCell.self, forCellWithReuseIdentifier: XTimelinePostCell.reuseId)
         collectionView.register(AudioRowCell.self, forCellWithReuseIdentifier: AudioRowCell.reuseId)
         collectionView.register(HongguoCompactRowCell.self, forCellWithReuseIdentifier: HongguoCompactRowCell.reuseId)
+        collectionView.register(LiveRoomRowCell.self, forCellWithReuseIdentifier: LiveRoomRowCell.reuseId)
         collectionView.register(FilterChipBarCell.self, forCellWithReuseIdentifier: FilterChipBarCell.reuseId)
         collectionView.register(ContinueResumeStripCell.self, forCellWithReuseIdentifier: ContinueResumeStripCell.reuseId)
         collectionView.register(BrowseStatusCell.self, forCellWithReuseIdentifier: BrowseStatusCell.reuseId)
@@ -1354,7 +1369,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             }
             return layoutSection
 
-        case .hongguoCompactRows(let title, _):
+        case .hongguoCompactRows(let title, _), .liveRows(let title, _):
             let columns = width >= 1120 ? 3 : (width >= 720 ? 2 : 1)
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
@@ -1379,8 +1394,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             return layoutSection
 
         case .landscapeGrid(let title, _), .liveGrid(let title, _):
-            // Bilibili-app density: narrow gutters so the columns of video get the width.
-            let columns = StageManagerBrowseLayout.landscapeColumns(for: width)
+            // Bilibili-app density: narrow gutters so the columns of video get the width; MyLive uses smaller iPad cards (#1579).
+            let columns = store.activeMode == .live ? Self.liveGridColumns(width: width) : StageManagerBrowseLayout.landscapeColumns(for: width)
             let gutter: CGFloat = 8
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
@@ -2475,7 +2490,12 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             }
             appendShelves()
             if !ordered.isEmpty {
-                result.append(.liveGrid(title: feed.shelves.isEmpty ? nil : "全部直播间", items: ordered))
+                let title = feed.shelves.isEmpty ? (mode == .live ? channel.title : nil) : "全部直播间"
+                if mode == .live, store.liveCompactList {
+                    result.append(.liveRows(title: title, items: ordered))
+                } else {
+                    result.append(.liveGrid(title: title, items: ordered))
+                }
             }
         }
 
@@ -2817,6 +2837,12 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         reloadFeedContent(scrollToTop: false)
     }
 
+    private func toggleLiveLayout() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        store.toggleLiveLayout()
+        reloadFeedContent(scrollToTop: false)
+    }
+
     /// MyLive's header button: add a room by its link, or watch several at once.
     private func presentLiveActions() {
         let sheet = UIAlertController(title: "聚合直播", message: nil, preferredStyle: .actionSheet)
@@ -2930,7 +2956,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             ToastPresenter.show("暂无开播的直播间", in: self)
             return
         }
-        router.openLongPlayer(card: first, episodeIndex: 0, multiLive: true, from: self)
+        router.openLongPlayer(card: first, episodeIndex: 0, multiLive: true, liveList: playlist, from: self)
     }
 
     @objc private func handlePullToRefresh() {
@@ -3703,6 +3729,14 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
             cell.configure(with: items[indexPath.item])
             return cell
 
+        case .liveRows(_, let items):
+            guard let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: LiveRoomRowCell.reuseId,
+                for: indexPath
+            ) as? LiveRoomRowCell else { return UICollectionViewCell() }
+            cell.configure(with: items[indexPath.item])
+            return cell
+
         case .bookRows(_, let items):
             guard let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: BookListRowCell.reuseId,
@@ -3753,6 +3787,7 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
         switch section {
         case .posterGrid, .hongguoCompactRows:
             if store.activeMode == .hongguo {
+                let isTrack = activeChannel?.id == "track"
                 header.configure(
                     title: info.title,
                     subtitle: info.subtitle,
@@ -3760,11 +3795,26 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                     accent: Theme.textSecondary,
                     onAction: { [weak self] in
                         self?.toggleHongguoLayout()
+                    },
+                    secondTitle: isTrack ? "检查更新" : nil,
+                    onSecond: { [weak self] in
+                        guard let self else { return }
+                        self.checkHongguoUpdates(store: self.store)
                     }
                 )
             } else {
                 header.configure(title: info.title, subtitle: info.subtitle)
             }
+        case .liveGrid where store.activeMode == .live, .liveRows:
+            header.configure(
+                title: info.title,
+                subtitle: info.subtitle,
+                actionTitle: store.liveCompactList ? "海报视图" : "列表视图",
+                accent: Theme.textSecondary,
+                onAction: { [weak self] in
+                    self?.toggleLiveLayout()
+                }
+            )
         default:
             header.configure(title: info.title, subtitle: info.subtitle)
         }
@@ -5378,5 +5428,16 @@ private final class BrowseSourceRowCell: UICollectionViewCell {
         statusDot.backgroundColor = active ? Theme.positive : Theme.textTertiary
         statusLabel.text = active ? "在用" : "备用"
         statusLabel.textColor = active ? Theme.positive : Theme.textTertiary
+    }
+}
+
+extension UIViewController {
+    /// 检查更新 over 红果's 追剧, here and in 片库 (#1578).
+    func checkHongguoUpdates(store: AppStore) {
+        ToastPresenter.show("正在检查追剧更新…", in: self)
+        Task { [weak self] in
+            let message = await store.checkHongguoUpdates()
+            if let self { ToastPresenter.show(message, in: self) }
+        }
     }
 }

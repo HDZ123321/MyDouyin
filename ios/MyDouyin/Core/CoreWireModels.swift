@@ -459,6 +459,12 @@ struct CoreBackupImportResult: Codable, Sendable, Hashable {
     @Lenient var skipped: Int = 0
 }
 
+/// POST /api/v1/hongguo/check-updates: the 追剧 checked, and how many dramas have an update not seen yet.
+struct CoreHongguoUpdates: Codable, Sendable, Hashable {
+    @Lenient var checked: Int = 0
+    @Lenient var updated: Int = 0
+}
+
 /// The room followed; `added` is false when it already was.
 struct CoreLiveFollowResult: Codable, Sendable, Hashable {
     var card: CoreMediaCard
@@ -517,6 +523,8 @@ struct CorePlayRequest: Codable, Sendable, Hashable {
     @Lenient var episodeIndex: Int = 0
     @Lenient var episodeId: String = ""
     @Lenient var quality: String = ""
+    /// The label of the quality to start in when `quality` names none (#1577); the core finds the nearest one.
+    @Lenient var wantQuality: String = ""
     @Lenient var audioQuality: String = ""
     @Lenient var audioTrack: String = ""
     @Lenient var extra: [String: JSONValue] = [:]

@@ -88,6 +88,7 @@ final class AppStore {
     private var eventsConnectedBefore = false
     private var hongguoSyncTask: Task<Void, Never>?
     private var lastHongguoSync: Date?
+    private var isCheckingHongguoUpdates = false
     private static let hongguoSyncInterval: TimeInterval = 45
     private let startRuntime: (@Sendable () async -> CoreRuntimeState)?
     private let coreClientConfiguration: URLSessionConfiguration?
@@ -116,6 +117,7 @@ final class AppStore {
     ]
     private(set) var selectedChannelByMode: [ModeID: String] = [:]
     private(set) var hongguoCompactList: Bool
+    private(set) var liveCompactList: Bool
     /// The mode the app opens on (#1112), kept on this device only.
     private(set) var launchMode: ModeID
     /// The tab each mode opens on until one is picked this session (#1112); a mode without one opens
@@ -128,12 +130,34 @@ final class AppStore {
     var settings = AppSettings() {
         didSet {
             guard settings != oldValue else { return }
+            if settings.defaultQuality != oldValue.defaultQuality { pickedQualities = [:] }
             persistLocalSettings()
             if !isApplyingCoreSettings, coreSettingsBase != nil {
                 scheduleCoreSettingsSave()
             }
             NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
         }
+    }
+
+    private struct QualityScope: Hashable {
+        let source: ModeID
+        let isLive: Bool
+    }
+
+    /// The label of the quality last picked in a player since the app started, for each platform's videos and live rooms.
+    private var pickedQualities: [QualityScope: String] = [:]
+
+    func pickQuality(_ label: String, for card: MediaCard) {
+        pickedQualities[QualityScope(source: card.source, isLive: card.isLive)] = label
+    }
+
+    /// The quality `card` starts in (#1577): the one last picked, else 短视频偏好清晰度 where it applies, which the core
+    /// reads itself, else 默认清晰度.
+    func wantedQuality(for card: MediaCard) -> String {
+        if let picked = pickedQualities[QualityScope(source: card.source, isLive: card.isLive)] { return picked }
+        let isShortVideo = !card.isLive && [.douyin, .tiktok].contains(card.source)
+        if isShortVideo, settings.preferredQuality != CoreMediaRepository.automaticQuality { return "" }
+        return settings.defaultQuality.rawValue
     }
 
     private(set) var modeStatuses: [ModeID: ModeStatusInfo] = [:]
@@ -171,6 +195,7 @@ final class AppStore {
         self.coreClientConfiguration = coreClientConfiguration
         self.feedCacheDirectory = feedCacheDirectory ?? (defaults == .standard ? Self.defaultFeedCacheDirectory() : nil)
         hongguoCompactList = defaults.bool(forKey: LocalSettingsKey.hongguoCompactList)
+        liveCompactList = defaults.bool(forKey: LocalSettingsKey.liveCompactList)
         launchMode = defaults.string(forKey: LocalSettingsKey.launchMode).map(ModeID.init(rawValue:)) ?? .douyin
         let savedChannels = defaults.dictionary(forKey: LocalSettingsKey.launchChannels) as? [String: String] ?? [:]
         launchChannels = Dictionary(uniqueKeysWithValues: savedChannels.map { (ModeID(rawValue: $0.key), $0.value) })
@@ -750,9 +775,11 @@ final class AppStore {
         static let readerPaperTheme = "MyDouyin.local.readerPaperTheme"
         static let readerFontSize = "MyDouyin.local.readerFontSize"
         static let readerAutoScrollWPM = "MyDouyin.local.readerAutoScrollWPM"
+        static let defaultQuality = "MyDouyin.local.defaultQuality"
         static let xhsTextPercent = "MyDouyin.local.xhsTextPercent"
         static let xhsBrowsePercent = "MyDouyin.local.xhsBrowsePercent"
         static let hongguoCompactList = "MyDouyin.local.hongguoCompactList"
+        static let liveCompactList = "MyDouyin.local.liveCompactList"
         static let launchMode = "MyDouyin.local.launchMode"
         static let launchChannels = "MyDouyin.local.launchChannels"
         static let liveGridLayout = "MyDouyin.local.liveGridLayout"
@@ -773,6 +800,9 @@ final class AppStore {
             settings.readerFontSize = CGFloat(defaults.double(forKey: LocalSettingsKey.readerFontSize))
         }
         settings.readerAutoScrollWPM = defaults.integer(forKey: LocalSettingsKey.readerAutoScrollWPM)
+        if let raw = defaults.string(forKey: LocalSettingsKey.defaultQuality), let value = DefaultQuality(rawValue: raw) {
+            settings.defaultQuality = value
+        }
         if let percent = defaults.object(forKey: LocalSettingsKey.xhsTextPercent) as? Int, AppSettings.xhsTextPercents.contains(percent) {
             settings.xhsTextPercent = percent
         }
@@ -787,6 +817,7 @@ final class AppStore {
         defaults.set(settings.readerPaperTheme.rawValue, forKey: LocalSettingsKey.readerPaperTheme)
         defaults.set(Double(settings.readerFontSize), forKey: LocalSettingsKey.readerFontSize)
         defaults.set(settings.readerAutoScrollWPM, forKey: LocalSettingsKey.readerAutoScrollWPM)
+        defaults.set(settings.defaultQuality.rawValue, forKey: LocalSettingsKey.defaultQuality)
         defaults.set(settings.xhsTextPercent, forKey: LocalSettingsKey.xhsTextPercent)
         defaults.set(settings.xhsBrowsePercent, forKey: LocalSettingsKey.xhsBrowsePercent)
     }
@@ -1490,6 +1521,11 @@ final class AppStore {
         defaults.set(hongguoCompactList, forKey: LocalSettingsKey.hongguoCompactList)
     }
 
+    func toggleLiveLayout() {
+        liveCompactList.toggle()
+        defaults.set(liveCompactList, forKey: LocalSettingsKey.liveCompactList)
+    }
+
     func cycleAppearance() {
         let all = AppAppearanceMode.allCases
         settings.appearance = all[(all.firstIndex(of: settings.appearance)! + 1) % all.count]
@@ -1535,6 +1571,13 @@ final class AppStore {
         let client = try await client()
         if mode == .douyin { await bridge?.importingDouyinLogin(cookies) }
         let state = try await client.importAuth(mode: mode, payload: cookies)
+        await refreshModeStatuses()
+        return state
+    }
+
+    /// `importCookies` for 人人视频, whose login is a token.
+    func importToken(_ token: String, for mode: ModeID) async throws -> CoreAuthState {
+        let state = try await client().importAuth(mode: mode, payload: ["token": token])
         await refreshModeStatuses()
         return state
     }
@@ -1593,6 +1636,20 @@ final class AppStore {
     /// Notifies Hongguo 追剧 views (Browse & Library) to invalidate and refetch their track lists (#1267).
     func notifyHongguoTrackChanged() {
         NotificationCenter.default.post(name: .myDouyinHongguoDidSync, object: self)
+    }
+
+    /// 检查更新 for 红果's 追剧 (#1578), whose cards then say what is new. Returns what to tell the user.
+    func checkHongguoUpdates() async -> String {
+        guard !isCheckingHongguoUpdates else { return "正在检查追剧更新…" }
+        isCheckingHongguoUpdates = true
+        defer { isCheckingHongguoUpdates = false }
+        do {
+            let result = try await client().checkHongguoUpdates()
+            notifyHongguoTrackChanged()
+            return "已检查 \(result.checked) 部追剧，" + (result.updated > 0 ? "\(result.updated) 部有更新" : "暂无更新")
+        } catch {
+            return "检查更新失败：\(PlaybackEngine.message(for: error))"
+        }
     }
 
     /// Collects (追剧, 书架, 收藏) or un-collects the card in its platform account (POST /api/v1/play/interact).
@@ -2072,7 +2129,7 @@ struct MockAsyncMediaRepository: AsyncMediaRepository {
         await MainActor.run { Array(AppStore.shared.watchHistory.prefix(limit)) }
     }
 
-    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, audioQuality: String, audioTrack: String, keepLive: Bool) async throws -> PlaySessionData {
+    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, wantQuality: String, audioQuality: String, audioTrack: String, keepLive: Bool) async throws -> PlaySessionData {
         throw Self.unsupported
     }
 

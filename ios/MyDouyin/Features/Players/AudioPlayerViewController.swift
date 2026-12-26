@@ -313,7 +313,7 @@ final class AudioPlayerViewController: UIViewController {
         transportStack.translatesAutoresizingMaskIntoConstraints = false
 
         // Bottom utility bar
-        configureUtilityButton(speedButton, symbol: "gauge.with.needle", title: "1.0x")
+        configureUtilityButton(speedButton, symbol: compatSymbol("gauge.with.needle", fallback: "speedometer"), title: "1.0x")
         speedButton.addTarget(self, action: #selector(didTapSpeedCycle), for: .touchUpInside)
 
         configureUtilityButton(soundPresetButton, symbol: "waveform.badge.magnifyingglass", title: "音效")
