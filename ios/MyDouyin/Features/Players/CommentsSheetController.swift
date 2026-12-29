@@ -276,7 +276,6 @@ final class CommentsSheetController: UIViewController {
         sortButton.translatesAutoresizingMaskIntoConstraints = false
 
         configureCloseCircle(closeButton)
-        closeButton.isHidden = !searchPromptRow.isHidden && onClose == nil
 
         tabBarRow.addSubview(primaryTabButton)
         tabBarRow.addSubview(secondaryTabButton)
