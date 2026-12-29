@@ -20,6 +20,14 @@ enum CoreClientError: Error, Sendable, Equatable, LocalizedError {
     }
 }
 
+extension Error {
+    /// The verification this failure asks for, which this device can show itself (#761, #1748).
+    var verifyChallenge: CoreVerifyChallenge? {
+        guard case .server(_, let detail)? = self as? CoreClientError else { return nil }
+        return detail.verify
+    }
+}
+
 /// The files the desktop and the phones carry MyLive's follows and 红果's 追剧 in (#1110): the core
 /// writes and reads the desktop's own format, so a file from one opens on the other.
 enum BackupFile: CaseIterable, Sendable {
@@ -213,6 +221,13 @@ final class CoreClient: Sendable {
         ))
     }
 
+    func translateTexts(mode: ModeID, texts: [String]) async throws -> [String] {
+        let translated: CoreCommentTranslation = try await send(
+            "POST", ["modes", mode.rawValue, "comments", "translate"], body: CoreCommentTranslation(texts: texts)
+        )
+        return translated.texts
+    }
+
     func emotePanel(mode: ModeID) async throws -> CoreEmotePanel {
         try await get(["modes", mode.rawValue, "emotes"], query: [:])
     }
@@ -220,8 +235,9 @@ final class CoreClient: Sendable {
     // MARK: - Search
 
     /// `mode` nil searches every mode.
+    /// A new search takes the first sections as soon as they are there, the others by `restCursor` (#1690).
     func search(query: String, mode: ModeID?, cursor: String = "") async throws -> CoreSearchResponse {
-        try await get(["search"], query: ["q": query, "mode": mode?.rawValue ?? "all", "cursor": cursor])
+        try await get(["search"], query: ["q": query, "mode": mode?.rawValue ?? "all", "cursor": cursor, "staged": "1"])
     }
 
     func suggest(query: String, mode: ModeID) async throws -> CoreSuggestResponse {
@@ -247,6 +263,13 @@ final class CoreClient: Sendable {
     /// Installs the market's plugin, or updates it when installed.
     func installMarketPlugin(id: String) async throws {
         try await send("POST", ["plugins", "market", id, "install"], body: [String: String]())
+    }
+
+    /// Installs the plugin package at `file`, a .zip or .mdp (#1215).
+    func installPlugin(at file: URL) async throws -> CoreInstalledPlugin {
+        var upload = request(try url(["plugins"]), method: "POST", body: try Data(contentsOf: file, options: .mappedIfSafe))
+        upload.setValue("application/zip", forHTTPHeaderField: "Content-Type")
+        return try (decode(try await execute(upload)) as CorePluginInstallResult).plugin
     }
 
     func removePlugin(id: String) async throws {
@@ -277,6 +300,18 @@ final class CoreClient: Sendable {
 
     func closePlay(sessionId: String) async throws {
         try await send("DELETE", ["play", sessionId])
+    }
+
+    func castDevices() async throws -> CoreCastStatus {
+        try await get(["cast", "devices"])
+    }
+
+    func cast(_ request: CoreCastRequest) async throws -> CoreCastSession {
+        try await send("POST", ["cast"], body: request)
+    }
+
+    func stopCast() async throws {
+        try await send("DELETE", ["cast"])
     }
 
     func reportProgress(_ report: CoreProgressReport) async throws {
@@ -325,12 +360,28 @@ final class CoreClient: Sendable {
 
     // MARK: - History
 
-    func history(limit: Int = 60) async throws -> [CoreMediaCard] {
-        try await (get(["hub", "history"], query: ["limit": String(limit)]) as CoreHistoryResponse).items
+    /// The newest records with the sites' own; without `remote`, those of this device alone, which wait for no site.
+    func history(limit: Int = 60, remote: Bool = true) async throws -> [CoreMediaCard] {
+        var query = ["limit": String(limit)]
+        if !remote { query["remote"] = "false" }
+        return try await (get(["hub", "history"], query: query) as CoreHistoryResponse).items
     }
 
     func deleteHistory(source: ModeID, id: String) async throws {
         try await send("DELETE", ["hub", "history"], query: ["source": source.rawValue, "id": id])
+    }
+
+    /// 本地收藏, kept on this device.
+    func bookmarks() async throws -> [CoreMediaCard] {
+        try await get(["hub", "bookmarks"])
+    }
+
+    func setBookmark(_ card: CoreMediaCard, saved: Bool) async throws {
+        if saved {
+            try await send("PUT", ["hub", "bookmarks"], body: card)
+        } else {
+            try await send("DELETE", ["hub", "bookmarks"], query: ["source": card.source.rawValue, "id": card.id])
+        }
     }
 
     // MARK: - Offline downloads
@@ -513,6 +564,24 @@ final class CoreClient: Sendable {
         try await (send("POST", ["modes", mode.rawValue, "comic", "shelf", "check-updates"], body: [String: String]()) as CoreComicShelfResponse).items
     }
 
+    /// 番茄's 自定义书源 (#1652); each call answers with the list as it is then.
+    func fanqieSources() async throws -> CoreFanqieSources {
+        try await get(["fanqie", "sources"])
+    }
+
+    /// `text` is a source's JSON, a list of them, or a link to either.
+    func importFanqieSources(_ text: String) async throws -> CoreFanqieSources {
+        try await send("POST", ["fanqie", "sources"], body: ["text": text])
+    }
+
+    func setFanqieSource(_ id: String, enabled: Bool) async throws -> CoreFanqieSources {
+        try await send("PUT", ["fanqie", "sources", id], body: ["enabled": enabled])
+    }
+
+    func deleteFanqieSource(_ id: String) async throws -> CoreFanqieSources {
+        try decode(try await execute(request(try url(["fanqie", "sources", id]), method: "DELETE")))
+    }
+
     func fanqieAudioTones(book: String) async throws -> CoreFanqieAudioTones {
         try await get(["fanqie", "audio", "tones"], query: ["book": book])
     }
@@ -545,6 +614,22 @@ final class CoreClient: Sendable {
 
     func importBackup(_ file: BackupFile, data: Data) async throws -> CoreBackupImportResult {
         try decode(try await execute(request(try url(file.path), method: "POST", body: data)))
+    }
+
+    func webdav() async throws -> CoreWebDAVView {
+        try await get(["webdav"])
+    }
+
+    func saveWebDAV(_ patch: CoreWebDAVPatch) async throws -> CoreWebDAVView {
+        try await send("PUT", ["webdav"], body: patch)
+    }
+
+    func testWebDAV() async throws {
+        try await send("POST", ["webdav", "test"], body: [String: String](), timeout: 60)
+    }
+
+    func syncWebDAV(resumed: Bool = false) async throws -> CoreWebDAVView {
+        try await send("POST", ["webdav", "sync"], body: CoreWebDAVSyncRequest(resumed: resumed), timeout: 60)
     }
 
     func followLive(input: String) async throws -> CoreLiveFollowResult {
@@ -613,6 +698,11 @@ final class CoreClient: Sendable {
 
     func logout(mode: ModeID) async throws {
         try await send("POST", ["auth", mode.rawValue, "logout"], body: [String: String]())
+    }
+
+    /// Keeps how much of each episode of a title is skipped (#1745).
+    func setSkip(mode: ModeID, rule: CoreSkipRule) async throws -> CoreSkipRule {
+        try await send("POST", ["modes", mode.rawValue, "skip"], body: rule)
     }
 
     /// Tells the core the user passed a local verification challenge (`POST /api/v1/auth/{mode}/verified`).

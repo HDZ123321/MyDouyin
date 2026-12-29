@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/fq"
 	"douyin/internal/hub"
+	"douyin/internal/securestore"
 	"douyin/internal/tiktok"
 	"douyin/internal/tvbox"
 	"douyin/internal/yt"
@@ -285,10 +287,21 @@ func companionExport(ctx context.Context, parts []string) (companion.Export, err
 }
 
 func (a *app) companionExport(ctx context.Context, parts []string) (companion.Export, error) {
-	return companionExportWithPlugins(ctx, parts, a.pluginIDs())
+	exp, err := companionExportWithPlugins(ctx, parts, a.pluginIDs())
+	if err != nil || !slices.Contains(parts, companion.PartConfig) {
+		return exp, err
+	}
+	exp.Files, err = appendPluginPackages(exp.Files, a.pluginReg)
+	return exp, err
 }
 
-func companionExportWithPlugins(_ context.Context, parts []string, extraPluginIDs []string) (companion.Export, error) {
+func companionExportWithPlugins(ctx context.Context, parts []string, extraPluginIDs []string) (companion.Export, error) {
+	return companionExportParts(ctx, parts, extraPluginIDs, true)
+}
+
+// companionExportParts leaves out MyFanqie's login, in the system's keychain,
+// without fanqie.
+func companionExportParts(_ context.Context, parts []string, extraPluginIDs []string, fanqie bool) (companion.Export, error) {
 	root, err := appUserConfigDir()
 	if err != nil {
 		return companion.Export{}, err
@@ -299,7 +312,7 @@ func companionExportWithPlugins(_ context.Context, parts []string, extraPluginID
 		if seenPath[rel] {
 			return
 		}
-		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		b, err := securestore.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			return // not signed in there, or never set up
 		}
@@ -344,7 +357,7 @@ func companionExportWithPlugins(_ context.Context, parts []string, extraPluginID
 					addFile("Douyin/" + cleanID + "-secrets.json")
 				}
 			}
-			if companionFanqieSessionFn != nil {
+			if fanqie && companionFanqieSessionFn != nil {
 				if raw, err := companionFanqieSessionFn(); err == nil && strings.TrimSpace(raw) != "" {
 					if encoded, err := fq.EncodeFileSecret(fq.AuthSecretKey, raw); err == nil {
 						out.Files = append(out.Files, companion.File{Path: companionFanqieSessionPath, Data: encoded})

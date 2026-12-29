@@ -21,9 +21,36 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(plugin.id.rawValue, "notes")
         XCTAssertTrue(plugin.isPlugin)
         XCTAssertEqual(plugin.layout, "waterfall")
+        XCTAssertEqual(plugin.player, CorePluginPlayer(flow: "vertical", fit: "cover", title: "hidden"))
+        XCTAssertEqual(modes[0].player, CorePluginPlayer(), "a built-in mode asks for nothing")
 
         let channels = try decode(CoreChannelsResponse.self, "channelsResponse").channels
         XCTAssertEqual(channels.map(\.kind), ["shelves", "live"])
+    }
+
+    /// The login files are sealed with one key from start to start (#1743).
+    func testLoginKeyIsMadeOnce() throws {
+        let service = "dev.margbug.mydouyin.login-key-test"
+        let item = [kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary
+        SecItemDelete(item)
+        defer { SecItemDelete(item) }
+        let key = CoreRuntime.loginKey(service: service)
+        try XCTSkipIf(key.isEmpty, "a test host built unsigned has no Keychain")
+        XCTAssertEqual(Data(base64Encoded: key)?.count, 32)
+        XCTAssertEqual(CoreRuntime.loginKey(service: service), key)
+    }
+
+    func testWebDAVSyncDecodes() throws {
+        var view = try decode(CoreWebDAVView.self, "webdavView")
+        XCTAssertTrue(view.passwordSet && view.passphraseSet && view.autoSync)
+        XCTAssertEqual(view.status(), "同步失败：WebDAV 用户名或密码不对")
+        view.syncError = ""
+        XCTAssertEqual(view.status(in: try XCTUnwrap(TimeZone(identifier: "UTC"))), "上次同步 12-26 16:00 · 上传 3 / 拉取 2")
+        let patch = try decode(CoreWebDAVPatch.self, "webdavPatch")
+        XCTAssertEqual(patch.autoSync, true)
+        let sent = try JSONSerialization.jsonObject(with: CoreJSON.encoder().encode(patch)) as? [String: Any]
+        XCTAssertEqual(Set((sent ?? [:]).keys), ["url", "passphrase", "autoSync"], "a field left out stays as it is")
+        XCTAssertTrue(try decode(CoreWebDAVSyncRequest.self, "webdavSync").resumed)
     }
 
     func testFeedDecodesShelvesFiltersAndCursor() throws {
@@ -82,6 +109,12 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(page.items.first?.vip, true)
         XCTAssertEqual(page.items.first?.isAuthor, true)
         XCTAssertEqual(page.items.first?.liked, true)
+        XCTAssertEqual(page.items.first?.translatable, true)
+        let sources = try decode(CoreFanqieSources.self, "fanqieSources")
+        XCTAssertEqual(sources.added, 1)
+        XCTAssertEqual(sources.sources.first?.name, "演示书源")
+        XCTAssertTrue(sources.sources.first?.readable == true && sources.sources.first?.enabled == true)
+        XCTAssertEqual(try decode(CoreCommentTranslation.self, "commentTranslation").texts, ["讲得真透彻！"])
         XCTAssertEqual(page.items.first?.segments.map(\.kind), ["text", "emote"])
         XCTAssertEqual(page.items.first?.replies.first?.segments.first?.text, "@观众")
         XCTAssertEqual(page.total, 26000)
@@ -99,6 +132,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(session.sessionId, "sess-1")
         XCTAssertEqual(session.streamType, "hls")
         XCTAssertEqual(session.volumeGain, 0.75)
+        XCTAssertEqual(session.aiNotice, "作者声明：内容由 AI 生成")
         XCTAssertEqual(session.qualities, [CoreQuality(id: "80", label: "1080P 高清", active: true)])
         XCTAssertEqual(session.audioQualities.map(\.id), ["30251", "30280"])
         XCTAssertEqual(session.subtitles.first?.format, "vtt")
@@ -110,6 +144,9 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(session.actions.shareCount, 78)
         XCTAssertEqual(session.chapters.first?.startSec, 15)
         XCTAssertNil(session.nextCard)
+        XCTAssertTrue(session.canSetSkip)
+        let rule = try decode(CoreSkipRule.self, "skipRule")
+        XCTAssertEqual(rule, CoreSkipRule(id: "site::42", introSec: 90, outroSec: 60))
     }
 
     func testSearchDecodesSectionsAndErrors() throws {
@@ -117,6 +154,8 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(response.sections.first?.kind, "video")
         XCTAssertEqual(response.sections.first?.nextCursor, "2")
         XCTAssertEqual(response.sections.first?.items.count, 1)
+        XCTAssertEqual(response.sections.last?.errorCode, "need_verify")
+        XCTAssertEqual(response.sections.last?.verify?.pageUrl, "https://www.tiktok.com/explore")
 
         let tvbox = try decode(CoreSearchSection.self, "tvboxSearch")
         XCTAssertEqual(tvbox.localType3, ["本机站"])
@@ -134,8 +173,10 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(settings.biliAudioQuality, "flac")
         XCTAssertTrue(settings.biliSponsor)
         XCTAssertEqual(settings.biliSponsorServer, "https://bsb.example.com")
+        XCTAssertEqual(settings.biliSponsorPolicy, ["intro": "manual", "filler": "off"])
         XCTAssertEqual(settings.hiddenModes, ["tiktok"])
         XCTAssertEqual(settings.danmakuBlock, ["剧透"])
+        XCTAssertTrue(settings.danmakuBehindHeader && settings.showAINotice && settings.autoNextShuffle)
         XCTAssertEqual(settings.knownModes.count, 12)
         XCTAssertTrue(settings.knownModes.contains(ModeID(rawValue: "weread")), "微信读书 is a known mode since it merged")
 
@@ -164,6 +205,8 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(held.code, "need_verify")
         XCTAssertEqual(held.verify?.pageUrl, "https://www.douyin.com/user/self")
         XCTAssertTrue(held.verify?.probeUrl.contains("/aweme/v1/web/comment/list/reply/") == true)
+        XCTAssertEqual(held.verify?.probeHeaders, ["bd-ticket-guard-version": "2"])
+        XCTAssertEqual(held.verify?.unsigned, true)
     }
 
     @MainActor
@@ -190,6 +233,7 @@ final class CoreContractTests: XCTestCase {
         let config = try decode(CoreStartConfig.self, "startCoreConfig")
         XCTAssertEqual(config.deviceName, "客厅电视")
         XCTAssertEqual(config.utcOffsetSec, 8 * 3600)
+        XCTAssertEqual(Data(base64Encoded: config.secretKey)?.count, 32)
 
         let event = try decode(CoreEvent.self, "eventRemoteSearch")
         XCTAssertEqual(event.type, CoreEvent.remoteSearch)
@@ -537,7 +581,7 @@ final class CoreContractTests: XCTestCase {
 
     func testSettingsRoundTrip() throws {
         let core = try decode(CoreSettings.self, "settings")
-        XCTAssertTrue(core.skipAds && core.douyinFilter.skipCommerce && core.douyinFilter.adsInPicks)
+        XCTAssertTrue(core.skipAds && core.douyinFilter.skipCommerce && core.douyinFilter.adsInPicks && core.douyinFilter.skipPhotos)
         let app = CoreMediaRepository.appSettings(from: core, local: AppSettings())
         XCTAssertEqual(app.defaultMode, .tvbox)
         XCTAssertEqual(app.hiddenModes, [.tiktok])
@@ -546,6 +590,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(app.shortVideoScale, .fitCenter)
         XCTAssertTrue(app.hideTVBoxDisk)
         XCTAssertFalse(app.youtubeSignedPlay)
+        XCTAssertTrue(app.isIncognito(.douyin) && !app.isIncognito(.bili), "B 站 is set apart from 无痕模式 (#1645)")
         XCTAssertEqual(CoreMediaRepository.coreSettings(from: app, base: core), core, "core → app → core keeps every field")
 
         var edited = AppSettings()
@@ -1116,7 +1161,7 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     /// Answers requests to `path` with this reply instead of the default one; `path?cursor=x` answers
-    /// only those for that page, and `path?id=x` only those naming that id.
+    /// only those for that page, `path?id=x` and `path?item=x` only those naming that id, and `path?remote=false` only those for no site.
     static func route(_ path: String, _ status: Int, _ body: Data) {
         state.withLock { $0.routes[path] = (status, body) }
     }
@@ -1150,7 +1195,9 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
             ?? query.first { $0.name == "id" }?.value ?? "")
         let (status, data, delay) = Self.state.withLock { state -> (Int, Data, TimeInterval) in
             state.captured.append(Captured(request: request, body: body))
-            let route = [named, page].first { state.routes[$0] != nil } ?? path
+            let local = path + "?remote=" + (query.first { $0.name == "remote" }?.value ?? "")
+            let item = path + "?item=" + (query.first { $0.name == "item" }?.value ?? "")
+            let route = [named, page, local, item].first { state.routes[$0] != nil } ?? path
             let (status, data) = state.routes[route] ?? (state.status, state.body)
             return (status, data, state.delays[route] ?? 0)
         }

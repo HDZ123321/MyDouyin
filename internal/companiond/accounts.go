@@ -34,6 +34,7 @@ import (
 	"douyin/internal/live/huya"
 	"douyin/internal/plugin"
 	"douyin/internal/rr"
+	"douyin/internal/securestore"
 	"douyin/internal/tiktok"
 	"douyin/internal/xm"
 	"douyin/internal/yt"
@@ -176,7 +177,7 @@ var allPlatforms = []platformSpec{
 	{id: "tiktok", label: "TikTok", supportsQR: false, supportsCookie: true, relSessionPath: "TikTok/cookies.json"},
 	{id: "fanqie", label: "番茄小说", supportsQR: false, supportsCookie: true, relSessionPath: "Douyin/fanqie/fanqie-session.json"},
 	{id: "youtube", label: "YouTube", supportsQR: true, supportsCookie: true, relSessionPath: "Douyin/youtube-session.json"},
-	{id: "hongguo", label: "红果短剧", supportsQR: true, supportsCookie: true, relSessionPath: "Douyin/hongguo-session.json"},
+	{id: "hongguo", label: "红果", supportsQR: true, supportsCookie: true, relSessionPath: "Douyin/hongguo-session.json"},
 	{id: "renren", label: "人人视频", supportsQR: true, supportsCookie: true, relSessionPath: "Douyin/renren-session.json"},
 }
 
@@ -407,7 +408,7 @@ func (m *accountManager) inspectAccount(spec platformSpec) AccountView {
 		CookieHint:     spec.cookieHint,
 	}
 	path := m.sessionAbsPath(spec)
-	raw, err := os.ReadFile(path)
+	raw, err := securestore.ReadFile(path)
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 		return view
 	}
@@ -581,11 +582,11 @@ func (m *accountManager) IsSessionExportable(relPath string) bool {
 		}
 	}
 	if id, ok := companion.PluginSessionIDFromPath(relPath); ok {
-		raw, err := os.ReadFile(filepath.Join(m.dataDir, filepath.FromSlash(relPath)))
+		raw, err := securestore.ReadFile(filepath.Join(m.dataDir, filepath.FromSlash(relPath)))
 		return err == nil && companion.InspectPluginSession(id, raw).LoggedIn
 	}
 	if _, ok := companion.PluginSecretsIDFromPath(relPath); ok {
-		raw, err := os.ReadFile(filepath.Join(m.dataDir, filepath.FromSlash(relPath)))
+		raw, err := securestore.ReadFile(filepath.Join(m.dataDir, filepath.FromSlash(relPath)))
 		return err == nil && companion.HasPluginSecrets(raw)
 	}
 	return true

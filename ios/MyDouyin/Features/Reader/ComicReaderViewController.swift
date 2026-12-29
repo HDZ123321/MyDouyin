@@ -166,28 +166,29 @@ final class ComicReaderViewController: UIViewController {
 
     // MARK: - State
 
-    private let comic: MediaCard
+    let comic: MediaCard
     private let store: AppStore
     private var detail: MediaDetailData?
     private var pendingChapterId: String?
 
-    private var chapter: ComicChapterData?
-    private var pages: [ComicPageData] = []
+    var chapter: ComicChapterData?
+    var pages: [ComicPageData] = []
     private var measuredAspects: [Int: CGFloat] = [:]
 
-    private var readingMode: ComicReadingMode
+    var readingMode: ComicReadingMode
     private var nightDimmer: Float
     private var coverOffsetEnabled: Bool
     private var smartCropEnabled: Bool
     private var spreadSlots: [ComicSpreadSlot] = []
     private var preloadedNextChapter: ComicChapterData?
     private var preloadingNextChapterId: String?
-    private var currentPageIndex: Int = 0
+    var currentPageIndex: Int = 0
     private var isHUDVisible: Bool = false
     private var isLoadingChapter: Bool = false
     private var loadToken: Int = 0
     private var hasAppliedInitialScroll: Bool = false
     private var lastLaidOutWidth: CGFloat = 0
+    lazy var autoCruise = ComicAutoCruiseController(reader: self)
 
     private var activeUsesDoubleSpread: Bool {
         readingMode.isSpread && view.bounds.width >= 700
@@ -196,17 +197,17 @@ final class ComicReaderViewController: UIViewController {
     private var progressSaveTask: Task<Void, Never>?
     private var lastSavedKey: String = ""
 
-    private var accentColor: UIColor { Theme.accent(for: comic.source) }
+    var accentColor: UIColor { Theme.accent(for: comic.source) }
 
     // MARK: - Views
 
     // Vertical Webtoon Canvas (zoomable UIScrollView hosting zero-gap UICollectionView)
     private let webtoonZoomScrollView = UIScrollView()
     private let webtoonZoomContent = UIView()
-    private var webtoonCollectionView: UICollectionView!
+    var webtoonCollectionView: UICollectionView!
 
     // Horizontal Paged Canvas (LTR / RTL)
-    private var pagedCollectionView: UICollectionView!
+    var pagedCollectionView: UICollectionView!
 
     // Night Dimmer Overlay (above comic pages, below HUD)
     private let dimmerOverlay = UIView()
@@ -237,7 +238,7 @@ final class ComicReaderViewController: UIViewController {
     private let prevChapterButton = UIButton(type: .system)
     private let pageSlider = UISlider()
     private let nextChapterButton = UIButton(type: .system)
-    private let pageReadoutLabel = UILabel()
+    private let pageJumpButton = UIButton(type: .system)
     private let dimmerIconView = UIImageView()
     private let dimmerSlider = UISlider()
     private let dimmerValueLabel = UILabel()
@@ -312,6 +313,9 @@ final class ComicReaderViewController: UIViewController {
         if detail == nil {
             loadDetailForTOC()
         }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil
+        )
     }
 
     override var canBecomeFirstResponder: Bool { true }
@@ -328,6 +332,8 @@ final class ComicReaderViewController: UIViewController {
             UIKeyCommand(title: "上一话", action: #selector(didTapPrevChapter), input: "[", modifierFlags: []),
             UIKeyCommand(title: "下一话", action: #selector(didTapNextChapter), input: "]", modifierFlags: []),
             UIKeyCommand(title: "章节目录", action: #selector(didTapTOC), input: "t", modifierFlags: []),
+            UIKeyCommand(title: "页面缩略图速览", action: #selector(handleOpenFilmstripKey), input: "g", modifierFlags: []),
+            UIKeyCommand(title: "自动翻页巡航", action: #selector(handleToggleAutoCruiseKey), input: "a", modifierFlags: []),
             UIKeyCommand(title: "显示/隐藏阅读菜单", action: #selector(handleToggleComicHUDKey), input: "m", modifierFlags: []),
             UIKeyCommand(title: "返回", action: #selector(handleEscapeComicKey), input: UIKeyCommand.inputEscape, modifierFlags: []),
         ]
@@ -384,11 +390,15 @@ final class ComicReaderViewController: UIViewController {
         store.recordHistory(comic)
     }
 
+    /// The core stops, and the system may end the app, once it is in the background.
+    @objc private func appWillResignActive() {
+        flushProgress()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let width = view.bounds.width
-        if width > 0, abs(width - lastLaidOutWidth) > 0.5 {
-            lastLaidOutWidth = width
+        if width > 0, !isLaidOut {
             rebuildSpreadSlots()
             webtoonZoomScrollView.zoomScale = 1.0
             webtoonZoomContent.frame = webtoonZoomScrollView.bounds
@@ -397,13 +407,23 @@ final class ComicReaderViewController: UIViewController {
             pagedCollectionView.collectionViewLayout.invalidateLayout()
             pagedCollectionView.reloadData()
             if hasAppliedInitialScroll, !pages.isEmpty {
+                activePages.layoutIfNeeded()
                 scrollToPage(currentPageIndex, animated: false)
             }
+            lastLaidOutWidth = width
         }
     }
 
+    /// Whether the pages are laid out for the window as it is. Until they are, as it turns, where they are
+    /// scrolled to is not the page being read.
+    private var isLaidOut: Bool { abs(view.bounds.width - lastLaidOutWidth) <= 0.5 }
+
+    /// The canvas of the reading mode; the other one is hidden, and stays where it was.
+    private var activePages: UICollectionView { readingMode == .webtoon ? webtoonCollectionView : pagedCollectionView }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        autoCruise.stop()
         flushProgress()
     }
 
@@ -673,10 +693,16 @@ final class ComicReaderViewController: UIViewController {
         modeSegment.addTarget(self, action: #selector(handleReadingModeChanged), for: .valueChanged)
 
         // Row 2: Page Slider + Prev/Next Chapter
-        pageReadoutLabel.font = Theme.Font.tabularMeta(size: 12, weight: .semibold)
-        pageReadoutLabel.textColor = UIColor(white: 1, alpha: 0.85)
-        pageReadoutLabel.textAlignment = .center
-        pageReadoutLabel.text = "0 / 0"
+        var jumpConfig = UIButton.Configuration.plain()
+        jumpConfig.image = UIImage(systemName: "arrow.turn.down.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        jumpConfig.imagePlacement = .trailing
+        jumpConfig.imagePadding = 6
+        jumpConfig.baseForegroundColor = UIColor(white: 1, alpha: 0.85)
+        jumpConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        jumpConfig.titleLineBreakMode = .byTruncatingMiddle
+        pageJumpButton.configuration = jumpConfig
+        pageJumpButton.accessibilityHint = "输入页码跳转"
+        pageJumpButton.addTarget(self, action: #selector(didTapPageJump), for: .touchUpInside)
 
         let navRow = UIStackView()
         navRow.axis = .horizontal
@@ -751,7 +777,7 @@ final class ComicReaderViewController: UIViewController {
         actionsRow.addArrangedSubview(shelfActionButton)
 
         stack.addArrangedSubview(modeSegment)
-        stack.addArrangedSubview(pageReadoutLabel)
+        stack.addArrangedSubview(pageJumpButton)
         stack.addArrangedSubview(navRow)
         stack.addArrangedSubview(dimmerRow)
         stack.addArrangedSubview(actionsRow)
@@ -965,10 +991,9 @@ final class ComicReaderViewController: UIViewController {
         logicalSlot(forDisplay: displayIdx)?.primaryIndex ?? 0
     }
 
-    private func scrollToPage(_ pageIdx: Int, animated: Bool) {
+    func scrollToPage(_ pageIdx: Int, animated: Bool) {
         guard !pages.isEmpty else { return }
         let clamped = min(max(0, pageIdx), pages.count - 1)
-        currentPageIndex = clamped
 
         if readingMode == .webtoon {
             let indexPath = IndexPath(item: clamped, section: 0)
@@ -982,6 +1007,7 @@ final class ComicReaderViewController: UIViewController {
                 pagedCollectionView.scrollToItem(at: IndexPath(item: dIdx, section: 0), at: .centeredHorizontally, animated: animated)
             }
         }
+        currentPageIndex = clamped // scrolling may have read another one off the strip, below a short page
         updateHUDLabels()
         prefetchAhead(from: clamped)
     }
@@ -1025,7 +1051,7 @@ final class ComicReaderViewController: UIViewController {
         }
     }
 
-    private func resolvedURL(for page: ComicPageData, pageIndex: Int? = nil) -> URL? {
+    func resolvedURL(for page: ComicPageData, pageIndex: Int? = nil) -> URL? {
         if let pageIndex, let chapterId = chapter?.chapterId, !chapterId.isEmpty {
             let bookKey = (chapter?.bookId.isEmpty == false ? chapter?.bookId : nil) ?? comic.id
             if let offline = ComicOfflineStore.shared.cachedFileURLIfPresent(
@@ -1085,7 +1111,8 @@ final class ComicReaderViewController: UIViewController {
 
         titleLabel.text = bookTitle
         subtitleLabel.text = total > 0 ? "\(chapterTitle) · \(humanPage) / \(total)" : chapterTitle
-        pageReadoutLabel.text = total > 0 ? "\(chapterTitle)   \(humanPage) / \(total) 页" : chapterTitle
+        showPageReadout(total > 0 ? "\(chapterTitle)   \(humanPage) / \(total) 页" : chapterTitle)
+        pageJumpButton.isEnabled = total > 1
         miniStatusLabel.text = total > 0 ? "\(chapterTitle) · \(humanPage)/\(total)" : chapterTitle
 
         pageSlider.minimumValue = 0
@@ -1101,6 +1128,12 @@ final class ComicReaderViewController: UIViewController {
         prevChapterButton.alpha = hasPrev ? 1.0 : 0.4
         nextChapterButton.isEnabled = hasNext
         nextChapterButton.alpha = hasNext ? 1.0 : 0.4
+    }
+
+    private func showPageReadout(_ text: String) {
+        pageJumpButton.configuration?.attributedTitle = AttributedString(
+            text, attributes: AttributeContainer([.font: Theme.Font.tabularMeta(size: 12, weight: .semibold)])
+        )
     }
 
     private func applyDimmerVisual() {
@@ -1123,7 +1156,7 @@ final class ComicReaderViewController: UIViewController {
         shelfActionButton.configuration = cfg
     }
 
-    private func scheduleProgressSave() {
+    func scheduleProgressSave() {
         guard let chapter, !chapter.chapterId.isEmpty, !pages.isEmpty else { return }
         progressSaveTask?.cancel()
         progressSaveTask = Task { [weak self] in
@@ -1195,10 +1228,10 @@ final class ComicReaderViewController: UIViewController {
 
     @objc private func didTapNoOp() {}
 
-    private func rebuildTopToolsMenu() {
+    func rebuildTopToolsMenu() {
         let coverAction = UIAction(
             title: "双页封面单页偏移",
-            image: UIImage(systemName: "book.pages"),
+            image: UIImage(systemName: compatSymbol("book.pages", fallback: "book")),
             state: coverOffsetEnabled ? .on : .off
         ) { [weak self] _ in
             guard let self else { return }
@@ -1224,6 +1257,15 @@ final class ComicReaderViewController: UIViewController {
             self.rebuildTopToolsMenu()
             ToastPresenter.show(self.smartCropEnabled ? "已开启智能切白边" : "已关闭智能切白边", in: self)
         }
+
+        let filmstripAction = UIAction(
+            title: "整话缩略图胶片速览（G）",
+            image: UIImage(systemName: "square.grid.3x2")
+        ) { [weak self] _ in
+            self?.presentThumbnailFilmstripSheet()
+        }
+
+        let cruiseMenu = makeAutoCruiseMenu()
 
         let savePageAction = UIAction(
             title: "保存当前页到相册",
@@ -1254,6 +1296,7 @@ final class ComicReaderViewController: UIViewController {
         }
 
         topToolsButton.menu = UIMenu(title: "漫画阅读工具", children: [
+            UIMenu(title: "速览与巡航", options: .displayInline, children: [filmstripAction, cruiseMenu]),
             UIMenu(title: "排版与显示", options: .displayInline, children: [coverAction, cropAction]),
             UIMenu(title: "离线与保存", options: .displayInline, children: [cacheCurrentAction, cacheBatchAction, savePageAction]),
             switchSourceAction,
@@ -1337,9 +1380,25 @@ final class ComicReaderViewController: UIViewController {
                     let label = sub.isEmpty ? item.title : "\(item.title) · \(sub)"
                     sheet.addAction(UIAlertAction(title: label, style: .default) { [weak self] _ in
                         guard let self else { return }
-                        let replacement = ComicReaderViewController(comic: item, initialChapterId: nil, detail: nil, store: self.store)
-                        replacement.modalPresentationStyle = .fullScreen
-                        self.present(replacement, animated: true)
+                        self.autoCruise.stop()
+                        self.flushProgress()
+                        let store = self.store
+                        if let nav = self.navigationController, nav.viewControllers.first !== self {
+                            var stack = nav.viewControllers
+                            stack.removeLast()
+                            stack.append(ComicReaderViewController(comic: item, initialChapterId: nil, detail: nil, store: store))
+                            nav.setViewControllers(stack, animated: true)
+                        } else if let presenter = self.presentingViewController {
+                            self.dismiss(animated: true) {
+                                let replacement = ComicReaderViewController(comic: item, initialChapterId: nil, detail: nil, store: store)
+                                replacement.installSlideBackTransition()
+                                presenter.present(replacement, animated: true)
+                            }
+                        } else {
+                            let replacement = ComicReaderViewController(comic: item, initialChapterId: nil, detail: nil, store: store)
+                            replacement.modalPresentationStyle = .fullScreen
+                            self.present(replacement, animated: true)
+                        }
                     })
                 }
                 sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
@@ -1357,12 +1416,34 @@ final class ComicReaderViewController: UIViewController {
         guard !pages.isEmpty else { return }
         let clamped = min(max(0, target), pages.count - 1)
         let chapterTitle = chapter?.title ?? ""
-        pageReadoutLabel.text = "\(chapterTitle)   \(clamped + 1) / \(pages.count) 页"
+        showPageReadout("\(chapterTitle)   \(clamped + 1) / \(pages.count) 页")
     }
 
     @objc private func handlePageSliderEnded() {
         let target = Int(round(pageSlider.value))
         scrollToPage(target, animated: false)
+        scheduleProgressSave()
+    }
+
+    @objc private func didTapPageJump() {
+        let alert = UIAlertController(title: "跳转到第几页", message: "1 - \(pages.count)，当前第 \(currentPageIndex + 1) 页", preferredStyle: .alert)
+        alert.addTextField { field in
+            field.placeholder = "页码"
+            field.keyboardType = .numberPad
+        }
+        let go = UIAlertAction(title: "跳转", style: .default) { [weak self, weak alert] _ in
+            guard let number = Int(alert?.textFields?.first?.text ?? "") else { return }
+            self?.goToPage(number: number)
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(go)
+        alert.preferredAction = go
+        present(alert, animated: true)
+    }
+
+    /// Shows the page numbered from 1, or the nearest there is.
+    func goToPage(number: Int) {
+        scrollToPage(number - 1, animated: false)
         scheduleProgressSave()
     }
 
@@ -1381,7 +1462,7 @@ final class ComicReaderViewController: UIViewController {
         loadChapter(chapterId: prevId, startAtLastPage: false)
     }
 
-    @objc private func didTapNextChapter() {
+    @objc func didTapNextChapter() {
         guard let nextId = chapter?.nextId, !nextId.isEmpty else {
             ToastPresenter.show("已经是最新一话了", in: self)
             return
@@ -1473,7 +1554,7 @@ final class ComicReaderViewController: UIViewController {
         }
     }
 
-    private func turnPage(delta: Int) {
+    func turnPage(delta: Int) {
         guard !pages.isEmpty else { return }
         if activeUsesDoubleSpread, !spreadSlots.isEmpty {
             let curSlot = slotIndex(forLogicalPage: currentPageIndex)
@@ -1483,6 +1564,22 @@ final class ComicReaderViewController: UIViewController {
                 scheduleProgressSave()
                 return
             }
+            // Stepped past the first or final double-page spread: cross chapter boundary directly instead of stalling on the right page of the same spread.
+            if delta > 0 {
+                if let nextId = chapter?.nextId, !nextId.isEmpty {
+                    loadChapter(chapterId: nextId, startAtLastPage: false)
+                } else {
+                    autoCruise.stop()
+                    ToastPresenter.show("已经是最后一页了", in: self)
+                }
+            } else {
+                if let prevId = chapter?.prevId, !prevId.isEmpty {
+                    loadChapter(chapterId: prevId, startAtLastPage: true)
+                } else {
+                    ToastPresenter.show("已经是第一页了", in: self)
+                }
+            }
+            return
         }
         let target = currentPageIndex + delta
         if target >= 0 && target < pages.count {
@@ -1689,7 +1786,7 @@ extension ComicReaderViewController: UICollectionViewDataSource, UICollectionVie
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard !pages.isEmpty else { return }
+        guard !pages.isEmpty, scrollView === activePages, isLaidOut else { return }
         if scrollView === webtoonCollectionView {
             let centerPoint = CGPoint(
                 x: webtoonCollectionView.bounds.midX,
@@ -1701,16 +1798,19 @@ extension ComicReaderViewController: UICollectionViewDataSource, UICollectionVie
                 prefetchAhead(from: currentPageIndex)
                 scheduleProgressSave()
             }
-        } else if scrollView === pagedCollectionView {
+        } else {
             let width = pagedCollectionView.bounds.width
             guard width > 0 else { return }
             let dIdx = Int(round(pagedCollectionView.contentOffset.x / width))
-            let logical = logicalIndex(forDisplay: dIdx)
-            if logical != currentPageIndex {
-                currentPageIndex = logical
-                updateHUDLabels()
-                prefetchAhead(from: currentPageIndex)
-                scheduleProgressSave()
+            let slot = logicalSlot(forDisplay: dIdx)
+            if slot?.pageIndices.contains(currentPageIndex) != true {
+                let logical = slot?.primaryIndex ?? 0
+                if logical != currentPageIndex {
+                    currentPageIndex = logical
+                    updateHUDLabels()
+                    prefetchAhead(from: currentPageIndex)
+                    scheduleProgressSave()
+                }
             }
         }
     }

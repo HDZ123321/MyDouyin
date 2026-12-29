@@ -47,7 +47,7 @@ func TestHongguoCheckUpdates(t *testing.T) {
 	check := func(checked, updated int) {
 		t.Helper()
 		var got hgUpdatesResult
-		if code := call(t, c, "POST", "/api/v1/hongguo/check-updates", nil, &got); code != http.StatusOK || got != (hgUpdatesResult{checked, updated}) {
+		if code := call(t, c, "POST", "/api/v1/hongguo/check-updates", nil, &got); code != http.StatusOK || got != (hgUpdatesResult{Checked: checked, Updated: updated}) {
 			t.Fatalf("check: HTTP %d %+v, want %d checked, %d updated", code, got, checked, updated)
 		}
 	}
@@ -62,6 +62,15 @@ func TestHongguoCheckUpdates(t *testing.T) {
 			}
 			if len(got) != 2 || got["s1"] != s1 || got["s2"] != s2 {
 				t.Fatalf("track%s badges = %v, want s1 %v, s2 %v", fold, got, s1, s2)
+			}
+			if s2 == "有新季" {
+				var page FeedPage
+				call(t, c, "GET", "/api/v1/modes/hongguo/feed?channel=track"+fold, nil, &page)
+				for _, item := range page.Items {
+					if item.ID == "s2" && item.Extra["updateSeriesId"] != "s3" {
+						t.Fatalf("track%s new-season target = %v, want s3", fold, item.Extra["updateSeriesId"])
+					}
+				}
 			}
 		}
 	}

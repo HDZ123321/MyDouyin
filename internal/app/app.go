@@ -259,6 +259,7 @@ type page struct {
 	msg          string
 	order        worksSort
 	paused       bool         // playback state while another page is open
+	covered      coveredPage  // and its layout then (cover)
 	authorID     string       // an author's works, where is_top is meaningful
 	replays      bool         // this creator's 直播回放 grid
 	dramas       *dyDramaList // creator or saved 短剧 poster list (#1236)
@@ -443,11 +444,13 @@ type app struct {
 	picViewer                 picViewer
 	liveChat                  *liveRoomView
 	liveChatHidden            bool // Douyin room preference, independent of clear and theater modes
+	liveFullscreenCompose     bool // the live comment composer floating over fullscreen video (#1637)
 	liveAnonymous             bool
 	liveDanmakuOff            bool // MyLive's 全部弹幕 off, as last chosen (#1193)
 	liveHideGifts             bool // 屏蔽礼物: live chats leave out gift messages (#1137)
 
 	searchBox      ui.Handle
+	searchFieldEl  ui.Element // the field around searchBox this frame, which searchList drops from
 	portableSwitch portableSwitch
 	toast          string     // a message to show once
 	indicator      indicator  // the speed or volume a key set, in the stage's middle (#26)
@@ -477,9 +480,12 @@ type app struct {
 	dyPreview    dyCoverPreview // the cover a right click opens large (#917)
 	feedGridPref bool           // 推荐页视图: whether 推荐 shows videos as covers (#907, #1256)
 	feedRatio    string         // 推荐网格卡片比例, a value of feedCardRatios (#964)
+	dyCity       dy.City        // 同城's city, the zero one for the IP address's (#1710)
+	cityMenu     dyCityMenu     // and its menu
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	appFeed      *page                    // App 推荐: opendy App-端 personalized feed (图文 mixed in)
+	nearby       *page                    // 同城: the App's videos of dyCity (#1710)
 	home         *page                    // 引力场: centered search with orbiting covers
 	launchPage   string                   // the root 抖音 opens on at launch, a value of launchPages (#257)
 	orbitPicks   *page                    // 引力场's own deduplicated, infinitely refreshable 精选 stream
@@ -619,10 +625,12 @@ type app struct {
 	liveQuality     string  // the live room definition chosen, "" or "智能" for live default
 	ytQuality       int     // MyYouTube's 固定画质: the height each video starts at, 0 for 自动 (#128)
 	ytTheater       bool    // MyYouTube opens videos in 剧场, as its 剧场 button last left it (#130)
-	volume          float64 // 0 to maxVolume()
-	muted           bool
-	muteOnStartup   bool
-	startupVolPct   int
+	volume                float64 // 0 to maxVolume()
+	muted                 bool
+	muteOnStartup         bool
+	startupVolPct         int
+	platformVolumeMemory  bool // remember manual volume separately per platform (#1670)
+	platformVolumes       map[string]float64
 	globalMute      bool // 全局静音 (#981): every player silent, its own volume and mute kept for after
 	clear           bool // 清屏: the video alone, without its text, rail or bullet comments
 	clearDanmaku    bool // 清屏时保留弹幕: Douyin's bullet comments keep flying in 清屏 (#902)
@@ -700,7 +708,8 @@ type app struct {
 	stealth        stealth    // 隐身模式 (#370)
 	pipThrough     pipThrough // 小窗鼠标穿透 (#1523)
 	alwaysOnTop    bool       // 窗口置顶: session-only, resets to false on restart
-	seeThrough     float64    // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
+	seeThrough     float64    // how see-through the main window is, 0 (opaque) to maxSeeThrough (#15)
+	pipSeeThrough  float64    // and 小窗, apart from it (#1725)
 	// minimizeToTray hides the window in the tray as it is minimized, and
 	// trayKeepsPlaying keeps what plays playing there (#362).
 	// alwaysShowTray keeps the system tray icon resident from launch (#503).
@@ -777,6 +786,7 @@ type app struct {
 	commentsBelow  bool    // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	commentsH      float32 // their height there; 0 until first laid out
 	commentsW      float32 // 抖音's comments' width beside the video, as the divider left it; 0 for sideW's (#226)
+	commentsFullW  float32 // the same while the window fills the screen (#1608)
 	biliDrawerW    float32 // MyBili video's side panel's, as its edge left it; 0 for sideW's (#349)
 	commentsDrag   sideDrag
 	biliDrawerDrag sideDrag
@@ -935,6 +945,7 @@ type app struct {
 	saved                    settings    // latest settings queued for disk
 	settingsSave             settingsWriter
 	backup                   backupState // the settings' 备份 page (#189)
+	davSync                  *webdavSync // 坚果云 / WebDAV 自动同步, on the first window
 
 	isolatedSearch       map[hub.Source]bool
 	incognitoSources     map[hub.Source]bool // where 无痕模式 is set apart from incognito; replaced, never changed (#1603)
@@ -961,17 +972,22 @@ type app struct {
 	reopeningPaused       bool
 	brandMenuOpen         bool
 	brandMenuDown         bool
-	brandMenuHover        [modeGroupCount]bool
+	brandMenuHover        map[string]bool // by modeGroup.key
 	quitConfirmOpen       bool
 	brandHoverAt          time.Time               // last pointer hover over brand-cluster for quick sibling tab linger
-	groupLast             [modeGroupCount]appMode // last active mode remembered per mode group
-	groupLastSet          [modeGroupCount]bool
-	modes                 modeLayout // their order and the ones hidden from the lists (#197)
+	groupLast             map[string]appMode      // the mode last used of each group, by modeGroup.key
+	modes                 modeLayout              // their order, their groups and the ones hidden from the lists (#197, #1737)
+	groupNaming           string                  // what 频道顺序与显示 takes a group name for: a modeGroup.key
+	groupDraft            string
+	groupBox              ui.Handle
 	dyDock                dockLayout
 	biliSidebar           dockLayout
 	edge                  modeDock            // the mode switcher out of the window's left edge
 	edgeModesOpen         bool                // the other modes listed beside a dock at the edge over a video (#890)
 	dockOff               bool                // 边缘浮窗 off: the left edge brings no dock out
+	watchBarHex           string              // the watch bars' color as #rrggbb, "" for each mode's accent (#1724)
+	watchBarDraft         string
+	watchBarBox           ui.Handle
 	localFavDockOff       bool                // 本地收藏 is left out of the sidebars modeDock draws
 	hiddenDocks           map[string][]string // what modeDock's sidebars hide, by appMode.String (#1540)
 	railFlipped           map[string]bool     // the railButtons not as they are at first (#1570)
@@ -1013,6 +1029,9 @@ type app struct {
 	pluginMarketLoading   bool
 	pluginMarketFilter    string
 	pluginMarketDraft     string
+	pluginSourcesOpen     bool
+	pluginPrefsOpen       string // the plugin whose 播放偏好 show in 插件市场
+	pluginMenuOpen        string // the plugin whose ⋯ menu shows there
 	pluginMarketURLBox    ui.Handle
 	pluginURLPulling      bool
 	pluginInstalling      map[string]bool
@@ -1082,6 +1101,7 @@ type app struct {
 	biliGridDensity        string // "" (large), "medium", or "compact"
 	biliDynamicGridDensity string // "large", "medium" (default), or "compact"
 	biliWatchLayout        string // "" (classic wide) or "immersive" (full-height player + integrated sidebar)
+	biliImmersivePanel     string // the immersive sidebar as the user last left it: "open", "closed", "" never touched (#1732)
 
 	// ytAnonymous has MyYouTube play without its logins until YouTube wants
 	// one: 播放时携带 YouTube 登录态 off (#1349). Watch reads it off the UI thread.
@@ -1113,11 +1133,12 @@ type app struct {
 	fqPageWidth          int    // default 760 (520..1200)
 	comicWheelZoom       bool   // 漫画滚轮缩放 (#1361)
 	comicWebtoonWidthPct int    // 条漫阅读宽度百分比 (35..100, default 65) (#1300)
-	fqPaperTheme         string // "", "follow", "paper", "sepia", "green", "night"
+	fqPaperTheme         string // one of fqPaperThemes
 	fqReaderFont         string
 	fqPageAnimation      string
 	fqPageMode           string // "", "scroll", "paged", "double"
 	fqSpineStyle         string
+	fqBookPaper          bool // 书页质感
 	fqTapTurn            string // "", "off", "lr", "lcr"
 	fqCacheLimitMB       int    // default 100 (0..2048); paired with fqCacheLimitSet
 	fqCacheLimitSet      bool   // true once explicitly configured (keeps 0 distinct from default)
@@ -2402,19 +2423,9 @@ func (a *app) setLiveQuality(q string) {
 	a.fill()
 }
 
-// volumeNow is the volume streams play at, which the player of a stream
-// reads as it plays; the view sets it.
-var volumeNow atomicFloat
-
 // loudnessNormNow is whether streams level their loudness (音量均衡): a
 // stream takes it as it opens, and again whenever its sound is set.
 var loudnessNormNow atomic.Bool
-
-// atomicFloat is a float64 that goroutines read and write.
-type atomicFloat struct{ bits atomic.Uint64 }
-
-func (f *atomicFloat) Load() float64   { return math.Float64frombits(f.bits.Load()) }
-func (f *atomicFloat) Store(v float64) { f.bits.Store(math.Float64bits(v)) }
 
 // loudness is the gain the sound plays at: the volume, or none when muted,
 // while 全局静音 is on (#981) or over a video muted for itself (#980).
@@ -2470,7 +2481,6 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.videoMuteOn = a.shownVideoMuted()
 	a.videoMuteAppliedKey = a.temporaryMuteKey()
 	g := a.loudness()
-	volumeNow.Store(g)
 	for _, p := range a.pages {
 		for _, s := range p.list {
 			if s.ap != nil {
@@ -2645,7 +2655,7 @@ func (a *app) setPip(on bool) {
 	if mw, ok := w.(*mygo.Window); ok {
 		a.pip = mw
 		mw.SetAlwaysOnTop(!a.pipUnpinned)
-		mw.SetOpacity(1 - a.seeThrough)
+		mw.SetOpacity(1 - a.pipSeeThrough)
 	}
 	if gen == a.pipGen && a.win != nil {
 		a.win.Minimize()
@@ -2671,25 +2681,30 @@ func (a *app) closePips() {
 	}
 }
 
-func (a *app) openPipWindow() pipWindow {
+func (a *app) openPipWindow() pipWindow { return a.newWindow(a.pipWindowOptions()) }
+
+func (a *app) pipWindowOptions() mygo.WindowOptions {
 	opts := mygo.WindowOptions{
-		Title:           rawStr(a.osWindowTitle(tl("MyDouyin 小窗"))),
-		Width:           480,
-		Height:          270,
-		MinWidth:        240,
-		MinHeight:       135,
-		StateKey:        "pip",
-		Panel:           runtime.GOOS == "windows", // only the main window belongs in Alt+Tab
-		Frameless:       true,
-		BackgroundColor: "#000000",
-		Content:         ui.View(a.pipView),
+		Title:     rawStr(a.osWindowTitle(tl("MyDouyin 小窗"))),
+		Width:     480,
+		Height:    270,
+		MinWidth:  240,
+		MinHeight: 135,
+		StateKey:  "pip",
+		Panel:     runtime.GOOS == "windows", // only the main window belongs in Alt+Tab
+		Frameless: true,
+		// macOS opens a window that can go full screen in full screen while
+		// the main one is, and StateKey then has it so ever after (#1738).
+		DisableFullScreen: true,
+		BackgroundColor:   "#000000",
+		Content:           ui.View(a.pipView),
 	}
 	if a.fqReaderPip() {
 		opts.StateKey = "fq-pip"
 		opts.MinWidth, opts.MinHeight = 340, 220
 		opts.Height = 420
 	}
-	return a.newWindow(opts)
+	return opts
 }
 
 // pipMinSide is the least 小窗's shorter side can be.
@@ -2771,8 +2786,18 @@ func (a *app) leavePip() {
 	a.showMain()
 }
 
-// showMain brings the main window back up, minimized or not.
+// showMainFromTray is showFromTray, wired in init() to break the package-var
+// init cycle from keyActions through showMain.
+var showMainFromTray func(*app)
+
+func init() { showMainFromTray = (*app).showFromTray }
+
+// showMain brings the main window back up, minimized or in the tray or not.
 func (a *app) showMain() {
+	if a.inTray && !a.bossHidden {
+		showMainFromTray(a)
+		return
+	}
 	if a.win != nil {
 		a.win.Restore()
 		a.win.Focus()
@@ -2798,7 +2823,7 @@ func (a *app) syncAlwaysOnTop() {
 	if a.pip != nil {
 		a.pip.SetAlwaysOnTop(!a.pipUnpinned)
 		if !a.stealth.hides(a.pip) {
-			a.pip.SetOpacity(1 - a.seeThrough)
+			a.pip.SetOpacity(1 - a.pipSeeThrough)
 		}
 	}
 }
@@ -2815,11 +2840,22 @@ func seeThroughLabel(v float64) string {
 	return fmt.Sprintf("透明度 %d%%", int(math.Round(v*100)))
 }
 
-// setSeeThrough makes the windows v see-through, in tenths, for watching over
-// other work (#15, #485), as the keys, the pin button's menu and the settings'
-// slider do.
+// clampSeeThrough is v in tenths, opaque to maxSeeThrough.
+func clampSeeThrough(v float64) float64 {
+	return min(maxSeeThrough, max(0, math.Round(v*10)/10))
+}
+
+// setSeeThrough makes the main window v see-through, in tenths, for watching
+// over other work (#15, #485), as the keys, the pin button's menu and the
+// settings' slider do.
 func (a *app) setSeeThrough(v float64) {
-	a.seeThrough = min(maxSeeThrough, max(0, math.Round(v*10)/10))
+	a.seeThrough = clampSeeThrough(v)
+	a.syncAlwaysOnTop()
+}
+
+// setPipSeeThrough is setSeeThrough for 小窗, open or not (#1725).
+func (a *app) setPipSeeThrough(v float64) {
+	a.pipSeeThrough = clampSeeThrough(v)
 	a.syncAlwaysOnTop()
 }
 
@@ -2828,6 +2864,25 @@ func (a *app) setSeeThrough(v float64) {
 func (a *app) pickSeeThrough(v float64) {
 	a.setSeeThrough(v)
 	a.toast = seeThroughLabel(a.seeThrough)
+}
+
+// pickPipSeeThrough is setPipSeeThrough from 小窗 itself, which says so.
+func (a *app) pickPipSeeThrough(v float64) {
+	a.setPipSeeThrough(v)
+	*a.pipIndicator() = indicator{label: seeThroughLabel(a.pipSeeThrough), fresh: true}
+	a.redraw()
+}
+
+// seeThroughMenu gives b, a window's pin button, the 透明度 now to pick from
+// at a right click, the keys' steps (#15).
+func seeThroughMenu(b ui.Element, now float64, pick func(float64)) {
+	b.ContextMenu(func(m *ui.Menu) {
+		for _, v := range seeThroughSteps {
+			if m.Item(seeThroughLabel(v)).Radio(now == v).Chosen() {
+				pick(v)
+			}
+		}
+	})
 }
 
 // toggleAlwaysOnTop pins the main window over the others, or not, for this
@@ -4340,7 +4395,7 @@ func (a *app) skips(p *page, v dy.Video) bool {
 // 推荐 always leaves out what it showed before (feed_seen.go).
 func (a *app) filters(p *page) bool {
 	return a.skipsLive(p) || a.skipsAds(p) || a.orientIn(p) != dyOrientAny ||
-		len(a.dyf.rules.Keywords) > 0 && a.inPicks(p) ||
+		(len(a.dyf.rules.Keywords) > 0 || a.dyf.rules.AI != dy.AIFilterOff) && a.inPicks(p) ||
 		p != nil && (a.isFeed(p) || p.related != nil && a.dyf.rules.Related != dyRelatedFilter{})
 }
 
@@ -4527,7 +4582,7 @@ func (a *app) pruneSkipped() {
 			prune(p)
 		}
 	}
-	for _, p := range []*page{a.feed, a.appFeed, a.picks, a.orbitPicks, a.follow, a.friends, a.drama, a.ttFeed, a.ttFollow} {
+	for _, p := range []*page{a.feed, a.appFeed, a.nearby, a.picks, a.orbitPicks, a.follow, a.friends, a.drama, a.ttFeed, a.ttFollow} {
 		prune(p)
 	}
 	for _, p := range a.tabPages {
@@ -4653,13 +4708,16 @@ func (a *app) more(p *page) {
 					existing[id] = true
 				}
 			}
-			added, skipped, ruled := 0, 0, false
+			added, skipped, ruled, ai := 0, 0, false, 0
 			var shown []string
 			for _, v := range vs {
 				if skip, why := a.shouldFilterDouyinVideo(p, v); skip {
 					skipped++
 					p.skipRun++
 					ruled = ruled || (why != dySkipLive && why != dySkipAd)
+					if why == dySkipAI {
+						ai++
+					}
 					continue
 				}
 				if v.ID != "" && existing[v.ID] {
@@ -4726,6 +4784,9 @@ func (a *app) more(p *page) {
 					p.msg = "接连几批都是" + what + "，已先停下。再点一次左侧栏可刷新"
 					if ruled {
 						p.msg = "连续过滤条数过多，已暂停自动跳过，请检查推荐流过滤规则"
+						if ai == skipped {
+							p.msg = "接连刷到的都是 AI 作品，已先停下。再点一次左侧栏可刷新，或在设置里调低「不看 AI」"
+						}
 						a.toast = p.msg
 					}
 				}
@@ -4821,7 +4882,7 @@ func (a *app) open(p *page) {
 	if old.dmShares && p.dmShares {
 		a.pages[len(a.pages)-1] = p
 	} else {
-		old.paused = a.paused
+		a.cover(p)
 		if old.plays() && old.idx < len(old.list) {
 			a.hold(old.list[old.idx])
 		}
@@ -5259,10 +5320,42 @@ func (a *app) back() {
 	}
 	a.pages[len(a.pages)-1] = nil
 	a.pages = a.pages[:len(a.pages)-1]
-	a.sheet = nil
-	a.paused = a.cur().paused
-	a.exitTheaterIfNotPlaying()
+	a.uncover()
 	a.fill()
+}
+
+// coveredPage is how a page was laid out when one of covers opened over it.
+type coveredPage struct {
+	stage modeMemory // 网页全屏 or 全屏
+	sheet *sheet     // the panel beside its video
+}
+
+// cover keeps how the page on top is laid out, as next opens over it, for
+// uncover to bring back (#1633). A next that plays goes on in that layout,
+// and what the user makes of it there stays.
+func (a *app) cover(next *page) {
+	old := a.cur()
+	old.paused, old.covered = a.paused, coveredPage{}
+	if !next.plays() {
+		// Three columns showing open the comments again themselves.
+		old.covered = coveredPage{a.playerStage(), onOff(a.threeColOn && a.threeColOpened, nil, a.sheet)}
+	}
+}
+
+// uncover shows the page on top, the one over it gone, as cover left it.
+// Its video may have been filtered out of the list since.
+func (a *app) uncover() {
+	p := a.cur()
+	was := p.covered
+	p.covered = coveredPage{}
+	a.paused, a.sheet = p.paused, nil
+	if s := a.shownVideo(); s != nil && was.sheet != nil && was.sheet.v.ID == s.v.ID && a.notes == nil && a.dms == nil {
+		s.comments, a.sheet = was.sheet, was.sheet
+	}
+	if was.stage.stage != modeStageNormal && a.canRestoreModeStage() {
+		a.applyModeStage(was.stage)
+	}
+	a.exitTheaterIfNotPlaying()
 }
 
 func (a *app) prepare(s *slot) {
@@ -5902,6 +5995,7 @@ func (a *app) sync() {
 	}
 	p := a.cur()
 	now := a.clockNow()
+	gain, _ := a.sound(a.mode)
 	for i, s := range p.list {
 		switch {
 		case !s.opened():
@@ -5909,10 +6003,10 @@ func (a *app) sync() {
 			if a.pickPrev.paused {
 				s.pause()
 			} else {
-				s.play(a.pickPrev.sound)
+				s.play(gain, a.pickPrev.sound)
 			}
 		case !a.paused && (s == a.searchInline || i == p.idx && p.plays()):
-			s.play(true)
+			s.play(gain, true)
 			s.clock.run(now)
 		default:
 			s.pause()
@@ -5992,21 +6086,21 @@ func (a *app) syncAwake() {
 	}
 }
 
-// play plays pl's picture, and its sound if sound, else none of it.
-func (pl players) play(sound bool) {
+// play plays pl's picture, and its sound at gain if sound, else none of it.
+func (pl players) play(gain float64, sound bool) {
 	if pl.vp != nil {
 		pl.vp.Play()
 	}
 	if pl.music != nil {
 		pl.music.SetLoudnessNorm(loudnessNormNow.Load())
 		pl.music.SetMuted(!sound)
-		pl.music.SetVolume(volumeNow.Load())
+		pl.music.SetVolume(gain)
 		pl.music.Play()
 	}
 	if pl.live != nil {
 		pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		pl.live.SetMuted(!sound)
-		pl.live.SetVolume(volumeNow.Load())
+		pl.live.SetVolume(gain)
 		pl.live.Play()
 	}
 	if pl.ap != nil {
@@ -6263,7 +6357,7 @@ func (a *app) followWhileMinimized(w *mygo.Window) {
 		if isMain {
 			a.awayMainMin = on
 			if on {
-				a.stopHoverPreview()
+				a.leaveHoverPreviews()
 			}
 		} else {
 			a.awaySideMin = on
@@ -6274,7 +6368,7 @@ func (a *app) followWhileMinimized(w *mygo.Window) {
 		if isMain {
 			a.awayMainOff = on
 			if on {
-				a.stopHoverPreview()
+				a.leaveHoverPreviews()
 			}
 		} else {
 			a.awaySideOff = on
@@ -6427,7 +6521,7 @@ func (a *app) followVideo() {
 			follow(rp.pl.vp)
 			a.rrTick(rp, rp.at(), rp.duration())
 		}
-	case a.tvPlaying():
+	case a.tvPlaying() || a.tvLivePlaying():
 		if tp := a.tv.player; tp != nil && !tp.paused {
 			follow(tp.pl.vp)
 		}
@@ -6690,9 +6784,17 @@ func (a *app) openAuthorHandle(p *page, name, id, handle string) {
 }
 
 // openAuthorAt is openAuthorHandle from v, a video playing that id made: on
-// Douyin their works show around it (#1390).
+// Douyin their works show around it (#1390). A video playing over the author's
+// page goes back to it; TA的作品 playing is a page of theirs with no profile,
+// so theirs opens (#1706).
 func (a *app) openAuthorAt(p *page, name, id, handle string, v dy.Video) {
-	if id == "" || p.authorID == id {
+	if id == "" {
+		return
+	}
+	if p.authorID == id && p.grid {
+		if p.playing {
+			a.back()
+		}
 		return
 	}
 	if a.openAuthorFn != nil {
@@ -7069,9 +7171,9 @@ func (a *app) onMainClose(e *mygo.CloseEvent) {
 		a.closeFirstWindow(w)
 		return
 	}
-	if a.keepInTray() {
+	// 小窗 alone keeps the app only where a tray can bring the window back.
+	if a.keepInTray() && (a.hideToTray() || a.closeToTray) {
 		e.PreventDefault()
-		a.hideToTray()
 		return
 	}
 	a.shutdownBeforeDestroy()
@@ -7102,6 +7204,9 @@ func (a *app) shutdown(source string) {
 	a.stopHoverPreview()
 	log.Print("douyin: exit begin source=", source)
 	a.stopDMWatch()
+	if a.davSync != nil {
+		a.davSync.auto.SetOn(false, 0)
+	}
 	a.web.closed, a.ttWeb.closed, a.ytWeb.closed, a.guestSigner.closed = true, true, true, true
 	a.browserPrepareShutdown()
 	// Persist the last normal frame before any slow player or WebView teardown.
@@ -7309,6 +7414,7 @@ func Run() error {
 	a.picks = picksPage(c, "精选", 0)
 	a.tabPages[0] = a.picks
 	a.appFeed = appFeedPage(c)
+	a.nearby = a.nearbyPage(c)
 	a.home = &page{title: "引力场", grid: true}
 	a.orbitPicks = a.orbitPicksPage(c)
 	a.orbit = orbitState{source: orbitPicks}
@@ -7338,12 +7444,16 @@ func Run() error {
 	if applySoftwareRenderEnv(runtime.GOOS, a.softwareRender) {
 		log.Print("douyin: software UI rendering enabled (MYGO_GPU=0)")
 	}
+	if runtime.GOOS == "linux" {
+		mygo.App.SetDMABUFRenderer(mygo.DMABUFRendererAuto)
+	}
 	a.loadDyDownloads()
 	a.loadLocalVideos()
 	a.pages = []*page{a.launchRoot()}
 	a.follow.next = a.follow.restart() // in the order the settings keep
 	a.openHubLog()
 	a.setCompanionMode(a.comp.effectiveMode(), false)
+	a.startWebDAVSync()
 	os.RemoveAll(a.dir) // leftovers of a crashed run
 	if os.Getenv("DY_LIVE_WRITE") != "" {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)
@@ -7379,6 +7489,9 @@ func Run() error {
 			windowOptions.Width, windowOptions.Height = r.Width, r.Height
 		}
 		a.win = a.newWindow(windowOptions)
+		if a.taskMgrIcon != nil {
+			a.syncDockIcon()
+		}
 		a.restoreLaunchWindow(runtime.GOOS)
 		a.healWindowBounds(runtime.GOOS)
 		// Restore local account state after a.win exists so Bilibili's image
@@ -7400,7 +7513,7 @@ func Run() error {
 		a.applyBossKey()
 		a.applyStealthKey()
 		a.syncTray()
-		if runtime.GOOS == "windows" {
+		if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 			offLock := mygo.Power.OnLockScreen(func() {
 				for _, w := range a.allWindows() {
 					w.pauseOnScreenLock()

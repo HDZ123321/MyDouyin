@@ -542,15 +542,11 @@ func (a *app) pinButton(c *ui.Context) ui.Element {
 		bg = ui.RGBA(128, 128, 128, 0.2)
 	}
 	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	b.ContextMenu(func(m *ui.Menu) { // 透明度 at a click, the keys' steps (#15)
-		for _, v := range seeThroughSteps {
-			if m.Item(seeThroughLabel(v)).Radio(a.seeThrough == v).Chosen() {
-				if a.pip == nil && v > 0.05 {
-					a.alwaysOnTop = true
-				}
-				a.pickSeeThrough(v)
-			}
+	seeThroughMenu(b, a.seeThrough, func(v float64) {
+		if v > 0 {
+			a.alwaysOnTop = true
 		}
+		a.pickSeeThrough(v)
 	})
 	return b.Children(func() { pressedIcon(c, b, icon, 16) }).Tooltip(tl(label + " (" + pinKeyName + ")，右键调透明度"))
 }
@@ -1407,7 +1403,7 @@ func (a *app) edgeModes(c *ui.Context, key string, dockBottom, winH float32) (ho
 				}
 				b := ui.ButtonBase(c.Key(key+"-mode:"+m.String())).Row().Height(34).Padding(0, 12, 0, 8).Gap(8).Radius(8).
 					AlignItems(ui.Center).FocusRing(false).Label(tl("切换到 " + a.modeTitle(m))).
-					Tooltip(tl(a.modeTitle(m) + "（" + a.modeKeyName(m) + "）"))
+					Tooltip(tl(a.modeTitle(m) + keyNote(a.modeKeyName(m))))
 				switch {
 				case b.Hovered():
 					b.Background(pal.hover)
@@ -1448,11 +1444,20 @@ func (a *app) renderDockBackToTop(c *ui.Context) {
 	}
 	left := dockLeft + (dockCollapsedW-dockBackToTopSize)/2
 	top := min(a.dockFrameRect.bottom+dockBackToTopGap, a.dockFrameRect.winH-dockBottomClear-dockBackToTopSize)
-	b := ui.ButtonBase(c.Key("dock-back-to-top")).Absolute().Left(left).Top(top).
+	if backToTopButton(c, "dock-back-to-top", func(b ui.Element) { b.Left(left).Top(top) }) {
+		a.backToTop.scrollToTop()
+	}
+}
+
+// backToTopButton draws the round "回到顶部" button where place puts it and
+// reports whether it was clicked.
+func backToTopButton(c *ui.Context, key string, place func(b ui.Element)) bool {
+	b := ui.ButtonBase(c.Key(key)).Absolute().
 		Size(dockBackToTopSize, dockBackToTopSize).Radius(dockBackToTopSize/2).
 		Center().FocusRing(false).Label(tl("回到顶部")).Tooltip(tl("回到顶部")).
 		Shadow(0, 10, 26, -6, pal.dockShadow).
 		ZIndex(35)
+	place(b)
 	look := glassLook()
 	look.Interactive = true
 	b.Material(look)
@@ -1467,9 +1472,7 @@ func (a *app) renderDockBackToTop(c *ui.Context) {
 	b.Children(func() {
 		ui.Icon(c, iconBackToTop).Size(18, 18).TextColor(color).AnimatePose(ui.Pose{Scale: iconScale}, ui.Snappy)
 	})
-	if b.Clicked() {
-		a.backToTop.scrollToTop()
-	}
+	return b.Clicked()
 }
 
 // dockRow draws one entry of a mode's left dock and reports whether it was

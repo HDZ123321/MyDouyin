@@ -29,13 +29,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.configureReverseWebView
+import dev.margbug.mydouyin.tv.core.holdCaptchaStill
 import dev.margbug.mydouyin.tv.core.keepCodecsUnprobed
 import dev.margbug.mydouyin.tv.core.verifyProbePassed
 import dev.margbug.mydouyin.tv.core.verifyProbeUnsigned
@@ -50,8 +50,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * Douyin's verification of a read it held back (#761), shown where the user can pass it: the page loads
- * [dev.margbug.mydouyin.tv.core.VerifyChallenge.pageUrl] and asks the held read itself, so Douyin's scripts bring
+ * Douyin's or TikTok's (#1616) verification of a read it held back (#761), shown where the user can pass it: the page loads
+ * [dev.margbug.mydouyin.tv.core.VerifyChallenge.pageUrl] and asks the held read itself, so the site's scripts bring
  * up the captcha in this visible page, as the desktop's verification panel does. Once the read is answered the
  * core is told and what failed is retried. The page shares its cookies with the app's hidden signing page.
  *
@@ -62,20 +62,21 @@ import kotlinx.serialization.json.jsonPrimitive
 @Composable
 fun VerifyDialog(vm: AppViewModel) {
     val verification = vm.verification ?: return
+    val site = WebLoginSite.forMode(verification.mode) ?: return
     key(verification.challenge) {
         var page by remember { mutableStateOf<WebView?>(null) }
         var loaded by remember { mutableStateOf(false) }
         var pageError by remember { mutableStateOf("") }
         var unsigned by remember { mutableIntStateOf(0) } // answers in a row that no verification would change
-        Dialog(onDismissRequest = vm::closeVerification, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        ScaledDialog(onDismissRequest = vm::closeVerification, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Column(
                 Modifier.widthIn(max = 1000.dp).fillMaxWidth(0.95f).fillMaxHeight(0.94f)
                     .background(TvColors.surface, RoundedCornerShape(20.dp)).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("完成抖音验证", style = MaterialTheme.typography.titleLarge, color = TvColors.text)
+                Text("完成${vm.modeInfo(site.mode).label}验证", style = MaterialTheme.typography.titleLarge, color = TvColors.text)
                 Text(
-                    if (unsigned >= UNSIGNED_ANSWERS) UNSIGNED_HINT else "按页面里的提示完成验证，通过后会自动关闭并重新加载。",
+                    if (site == WebLoginSite.DOUYIN && unsigned >= UNSIGNED_ANSWERS) UNSIGNED_HINT else "按页面里的提示完成验证，通过后会自动关闭并重新加载。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TvColors.textDim,
                 )
@@ -88,13 +89,14 @@ fun VerifyDialog(vm: AppViewModel) {
                         view?.apply {
                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                             configureReverseWebView(this)
-                            settings.userAgentString = WebLoginSite.DOUYIN.desktopUserAgent(settings.userAgentString)
+                            holdCaptchaStill(this)
+                            settings.userAgentString = site.desktopUserAgent(settings.userAgentString)
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
                             webChromeClient = WebChromeClient()
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                    request.isForMainFrame && !WebLoginSite.DOUYIN.allowsNavigation(request.url.toString())
+                                    request.isForMainFrame && !site.allowsNavigation(request.url.toString())
 
                                 override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = keepCodecsUnprobed(view, url)
 
@@ -124,7 +126,9 @@ fun VerifyDialog(vm: AppViewModel) {
                     if (verification.passing) {
                         Text("验证已通过，正在重新加载…", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
                     } else {
-                        PillButton("本机重新登录", vm::signInInsteadOfVerifying, selected = unsigned >= UNSIGNED_ANSWERS)
+                        if (site == WebLoginSite.DOUYIN) {
+                            PillButton("本机重新登录", vm::signInInsteadOfVerifying, selected = unsigned >= UNSIGNED_ANSWERS)
+                        }
                         PillButton("关闭", vm::closeVerification)
                     }
                 }

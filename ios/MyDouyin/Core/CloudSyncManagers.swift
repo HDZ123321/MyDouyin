@@ -533,7 +533,7 @@ final class CloudSyncSettingsViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section) {
-        case .webdav: return 5
+        case .webdav: return 6
         case .icloudKV: return 2
         case .downloadPolicy: return 3
         case .none: return 0
@@ -569,7 +569,7 @@ final class CloudSyncSettingsViewController: UITableViewController {
                 content.text = isBusy ? "同步处理中…" : "从 WebDAV 拉取并合并恢复"
                 content.secondaryText = "增量合并远端数据，不会清空本地独有记录"
                 content.image = UIImage(systemName: "icloud.and.arrow.down")
-            default:
+            case 4:
                 content.text = "后台自动定时备份到 WebDAV"
                 content.secondaryText = "每 30 分钟切回前台时自动增量上传"
                 content.image = UIImage(systemName: "clock.arrow.2.circlepath")
@@ -579,6 +579,11 @@ final class CloudSyncSettingsViewController: UITableViewController {
                 sw.addTarget(self, action: #selector(didToggleWebDAVAuto(_:)), for: .valueChanged)
                 cell.accessoryView = sw
                 cell.selectionStyle = .none
+            default:
+                content.text = "打开内核全量账号与历史 WebDAV 同步"
+                content.secondaryText = "与桌面端 / Android / TV 双向同步加密登录态、片源配置与观看历史"
+                content.image = UIImage(systemName: "arrow.triangle.2.circlepath.circle")
+                cell.accessoryType = .disclosureIndicator
             }
 
         case .icloudKV:
@@ -651,6 +656,8 @@ final class CloudSyncSettingsViewController: UITableViewController {
                 runWebDAVAction { try await WebDAVSyncManager.shared.uploadBackup(store: self.store) }
             case 3:
                 runWebDAVAction { try await WebDAVSyncManager.shared.downloadAndRestore(store: self.store) }
+            case 5:
+                navigationController?.pushViewController(WebDAVSyncViewController(store: store), animated: true)
             default:
                 break
             }

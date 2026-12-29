@@ -584,6 +584,8 @@ final class WebLoginViewController: UIViewController, WKNavigationDelegate, WKUI
     private let mode: ModeID
     private let site: WebLoginSiteSpec
     private let store: AppStore
+    /// Set when a 抖音 login made on this device is to replace one that cannot sign its reads (#1704); run once it is in.
+    private let onReplaced: (@MainActor () -> Void)?
     private var webView: WKWebView!
     private var popupWebViews: [WKWebView] = []
     private let progressView = UIProgressView(progressViewStyle: .bar)
@@ -613,13 +615,15 @@ final class WebLoginViewController: UIViewController, WKNavigationDelegate, WKUI
             configuration.userContentController.addUserScript(safariStubScript)
             return nil
         }
+        if mode == .douyin { DouyinCaptcha.holdStill(in: configuration) }
         return NativeReverseBridge.desktopUserAgent
     }
 
-    init(mode: ModeID, site: WebLoginSiteSpec, store: AppStore) {
+    init(mode: ModeID, site: WebLoginSiteSpec, store: AppStore, onReplaced: (@MainActor () -> Void)? = nil) {
         self.mode = mode
         self.site = site
         self.store = store
+        self.onReplaced = onReplaced
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -671,6 +675,7 @@ final class WebLoginViewController: UIViewController, WKNavigationDelegate, WKUI
         store.beginSignIn(to: mode, on: self)
         let cookieStore = configuration.websiteDataStore.httpCookieStore
         Task {
+            if onReplaced != nil { await store.forgetDouyinWebLogin() }
             initialSessions = sessionValues(await cookieStore.allCookies())
             cookieStore.add(self)
             webView.load(URLRequest(url: site.loginURL))
@@ -821,10 +826,12 @@ final class WebLoginViewController: UIViewController, WKNavigationDelegate, WKUI
                 if manual { ToastPresenter.show("Cookie 已导入，但还未识别为登录状态", in: self) }
                 return
             }
+            if onReplaced != nil { try? await store.markVerified(mode) }
             let presenter = presentingViewController
             let account = state.account.isEmpty ? "" : "：\(state.account)"
             dismiss(animated: true) {
                 if let presenter { ToastPresenter.show("\(self.mode.label) 已登录\(account)", in: presenter) }
+                self.onReplaced?()
             }
         } catch {
             importing = false

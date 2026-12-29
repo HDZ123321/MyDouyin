@@ -6,6 +6,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var router: AppRouter?
     private var settingsObserver: NSObjectProtocol?
+    private var modeObserver: NSObjectProtocol?
     private var privacyBlurOverlay: UIVisualEffectView?
     private var appLockOverlay: PrivacyLockOverlayView?
 
@@ -57,7 +58,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             }
         }
 
-        NotificationCenter.default.addObserver(
+        modeObserver = NotificationCenter.default.addObserver(
             forName: .myDouyinModeDidChange,
             object: store,
             queue: .main
@@ -131,6 +132,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 break
             }
         }
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+            self.settingsObserver = nil
+        }
+        if let modeObserver {
+            NotificationCenter.default.removeObserver(modeObserver)
+            self.modeObserver = nil
+        }
+        privacyBlurOverlay?.removeFromSuperview()
+        privacyBlurOverlay = nil
+        appLockOverlay?.removeFromSuperview()
+        appLockOverlay = nil
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
@@ -349,6 +365,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 shell.selectTab(.library)
             case "settings":
                 shell.selectTab(.settings)
+            case "webdav":
+                shell.selectTab(.settings)
+                shell.activeNavigationController.pushViewController(WebDAVSyncViewController(store: store), animated: false)
             case "companion":
                 shell.selectTab(.settings)
                 router.openCompanion(from: shell.activeNavigationController.topViewController ?? shell)

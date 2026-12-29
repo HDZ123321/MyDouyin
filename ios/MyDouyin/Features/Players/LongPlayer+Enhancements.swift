@@ -174,11 +174,102 @@ extension LongPlayerViewController {
     func donateCurrentMediaUserActivity() {
         CrashDiagnosticsManager.shared.recordActiveScreen("LongPlayerViewController(\(card.source.rawValue))")
         guard !PrivacySecurityManager.shared.isIncognitoEnabled,
+              !store.settings.isIncognito(card.source),
               !PrivacySecurityManager.shared.isModeLocked(card.source) else { return }
         SpotlightIndexManager.shared.index(card: card)
         let activity = SpotlightIndexManager.shared.makeUserActivity(for: card)
         self.userActivity = activity
         activity.becomeCurrent()
+    }
+
+    // MARK: - Horizontal Mirror Flip (Dance / Tutorial Follow-Along) & Eye-Care Tone Filter
+
+    private static let mirrorTag = 984_110
+    private static let eyeCareOverlayTag = 984_111
+
+    enum VideoEyeCarePreset: String, CaseIterable {
+        case standard = "标准原彩"
+        case warmCinema = "影院暖调护眼"
+        case midnightDim = "深夜防眩暗光"
+    }
+
+    var isVideoMirroredHorizontally: Bool {
+        videoHost.transform.a < 0
+    }
+
+    var activeVideoEyeCarePreset: VideoEyeCarePreset {
+        guard let overlay = videoHost.viewWithTag(Self.eyeCareOverlayTag) else { return .standard }
+        return overlay.accessibilityIdentifier.flatMap(VideoEyeCarePreset.init(rawValue:)) ?? .standard
+    }
+
+    @objc func handleKeyToggleVideoMirror() {
+        toggleVideoHorizontalMirror()
+    }
+
+    func toggleVideoHorizontalMirror() {
+        let nextMirrored = !isVideoMirroredHorizontally
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut]) {
+            self.videoHost.transform = nextMirrored ? CGAffineTransform(scaleX: -1, y: 1) : .identity
+        }
+        rebuildMoreMenu()
+        ToastPresenter.show(nextMirrored ? "已开启画面水平镜像（字幕与弹幕保持正向）" : "已恢复正常画面方向", in: self)
+    }
+
+    func applyVideoEyeCarePreset(_ preset: VideoEyeCarePreset) {
+        let existing = videoHost.viewWithTag(Self.eyeCareOverlayTag)
+        if preset == .standard {
+            existing?.removeFromSuperview()
+            rebuildMoreMenu()
+            ToastPresenter.show("画面色调：标准原彩", in: self)
+            return
+        }
+        let overlay: UIView
+        if let existing {
+            overlay = existing
+        } else {
+            let v = UIView()
+            v.tag = Self.eyeCareOverlayTag
+            v.isUserInteractionEnabled = false
+            v.translatesAutoresizingMaskIntoConstraints = false
+            videoHost.addSubview(v)
+            NSLayoutConstraint.activate([
+                v.topAnchor.constraint(equalTo: videoHost.topAnchor),
+                v.leadingAnchor.constraint(equalTo: videoHost.leadingAnchor),
+                v.trailingAnchor.constraint(equalTo: videoHost.trailingAnchor),
+                v.bottomAnchor.constraint(equalTo: videoHost.bottomAnchor),
+            ])
+            overlay = v
+        }
+        overlay.accessibilityIdentifier = preset.rawValue
+        videoHost.bringSubviewToFront(overlay)
+        switch preset {
+        case .standard:
+            overlay.backgroundColor = .clear
+        case .warmCinema:
+            overlay.backgroundColor = UIColor(red: 1.0, green: 0.68, blue: 0.24, alpha: 0.11)
+        case .midnightDim:
+            overlay.backgroundColor = UIColor(red: 0.04, green: 0.03, blue: 0.02, alpha: 0.34)
+        }
+        rebuildMoreMenu()
+        ToastPresenter.show("已应用画面滤镜：\(preset.rawValue)", in: self)
+    }
+
+    func makeVideoEyeCareMenu() -> UIMenu {
+        let current = activeVideoEyeCarePreset
+        let items = VideoEyeCarePreset.allCases.map { preset in
+            UIAction(
+                title: preset.rawValue,
+                state: preset == current ? .on : .off
+            ) { [weak self] _ in
+                self?.applyVideoEyeCarePreset(preset)
+            }
+        }
+        return UIMenu(
+            title: "护眼与深夜滤镜 · \(current.rawValue)",
+            image: UIImage(systemName: "sun.max.trianglebadge.exclamationmark"),
+            children: items
+        )
     }
 }
 

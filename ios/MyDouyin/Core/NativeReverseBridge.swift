@@ -51,6 +51,11 @@ struct AgreedLogin {
 
     let defaults: UserDefaults
 
+    var digest: String? {
+        get { defaults.string(forKey: Self.key) }
+        nonmutating set { defaults.set(newValue, forKey: Self.key) }
+    }
+
     func agree(on session: String) {
         let digest = Self.digest(session)
         if defaults.string(forKey: Self.key) != digest { defaults.set(digest, forKey: Self.key) }
@@ -89,6 +94,7 @@ enum NativeBridgeError: LocalizedError, Equatable {
     case pageFailed(String)
     case webContentTerminated
     case unsupported(String)
+    case signingIn
 
     var errorDescription: String? {
         switch self {
@@ -96,6 +102,7 @@ enum NativeBridgeError: LocalizedError, Equatable {
         case .pageFailed(let reason): return "页面打不开：\(reason)"
         case .webContentTerminated: return "WebView 内容进程已重启"
         case .unsupported(let method): return "unsupported method: \(method)"
+        case .signingIn: return "正在登录抖音，登录完成后再试"
         }
     }
 }
@@ -127,6 +134,7 @@ final class NativeReverseBridge: NSObject {
     /// Notes the login about to be handed to the core. One from a web page is what the web views hold, and the page may
     /// renew it before the core asks again; one pasted in is new to them, and takes over whatever they hold (#1455).
     func importingDouyinLogin(_ cookies: [CoreCookie]) async {
+        forgotten = nil
         let held = AgreedLogin.sessions(in: await WKWebsiteDataStore.default().httpCookieStore.allCookies())
         if let session = cookies.first(where: { $0.name == "sessionid" })?.value, held.contains(session) {
             agreedLogin.agree(on: session)
@@ -137,7 +145,32 @@ final class NativeReverseBridge: NSObject {
 
     /// After signing out, whatever login the core gets next replaces the one the web views still hold.
     func forgetDouyinLogin() {
+        forgotten = nil
         agreedLogin.clear()
+    }
+
+    /// `forgetDouyinLogin`, and takes the login out of the web views too, or the login page would just show it signed
+    /// in. Given up, that one comes back on the core's next call (`restoreLogin`).
+    func forgetDouyinWebLogin() async {
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        let held = await store.allCookies().filter { WebLoginSite.douyin.owns(cookieDomain: $0.domain) }
+        let prev: (cookies: [HTTPCookie], agreed: String?)? = AgreedLogin.sessions(in: held).isEmpty ? nil : (held, agreedLogin.digest)
+        forgetDouyinLogin()
+        if let prev { forgotten = prev }
+        for cookie in held { await store.deleteCookie(cookie) }
+    }
+
+    /// The login `forgetDouyinWebLogin` took out of the web views, until another is made or the sign-in is given up.
+    private var forgotten: (cookies: [HTTPCookie], agreed: String?)?
+
+    /// Gives the web views back the login forgotten for a sign-in that was then given up. The page may have renewed it
+    /// since the core saved its own, and that older one, seeded instead, is dead to Douyin (#1762).
+    private func restoreLogin(to store: WKHTTPCookieStore) async {
+        guard let login = forgotten else { return }
+        forgotten = nil
+        guard AgreedLogin.sessions(in: await store.allCookies()).isEmpty else { return } // another was made
+        for cookie in login.cookies { await store.setCookie(cookie) }
+        agreedLogin.digest = login.agreed
     }
 
     func start() {
@@ -189,12 +222,13 @@ final class NativeReverseBridge: NSObject {
         }
     }
 
-    /// Drops the cached Douyin page so the next bridge eval loads a fresh page, discarding any
+    /// Drops the cached Douyin or TikTok page of `mode` so the next bridge eval loads a fresh page, discarding any
     /// captcha modal left behind by a previously held-back read (#761, #1325).
-    func reloadDouyinPage() {
-        guard let current = pageKey else { return }
+    func reloadPage(of mode: ModeID) {
+        guard let site = mode == .douyin ? WebLoginSite.douyin : mode == .tiktok ? .tiktok : nil,
+              let current = pageKey else { return }
         let rawURL = current.hasPrefix("blank:") ? String(current.dropFirst("blank:".count)) : current
-        if WebLoginSite.matching(rawURL) == .douyin {
+        if WebLoginSite.matching(rawURL) == site {
             pageKey = nil
             pageLoaded = false
             pageError = nil
@@ -301,7 +335,7 @@ final class NativeReverseBridge: NSObject {
 
     private func eval(_ params: CoreWebEvalParams) async throws -> CoreWebEvalResult {
         try await withTimeout(ms: params.timeoutMs) { @MainActor in
-            if !params.seedCookies.isEmpty, !params.blank, await self.seed(params.seedCookies, for: params.url) {
+            if !params.seedCookies.isEmpty, !params.blank, try await self.seed(params.seedCookies, for: params.url) {
                 self.pageKey = nil // another login: reload the page under it
             }
             var value = ""
@@ -462,7 +496,9 @@ final class NativeReverseBridge: NSObject {
     /// Writes the core's login cookies for Douyin or TikTok into the web view's store.
     /// Returns true when they carry a different login than the store had, so the page must reload.
     /// A Douyin login the page renewed since the core saved its own stays, for the core to read back (#1455).
-    func seed(_ seeds: [CoreCookie], for url: String) async -> Bool {
+    /// Throws while the user signs in: writing the login before over the one just made signed them out again before
+    /// the app had read it (#1590).
+    func seed(_ seeds: [CoreCookie], for url: String) async throws -> Bool {
         guard let site = WebLoginSite.matching(url), site.seedsCookies else { return false }
         let now = Int64(Date().timeIntervalSince1970)
         let valid = seeds.filter { cookie in
@@ -479,11 +515,13 @@ final class NativeReverseBridge: NSObject {
             return false
         }
         let store = WKWebsiteDataStore.default().httpCookieStore
+        if site == .douyin, !signingInToDouyin() { await restoreLogin(to: store) }
         let existing = await store.allCookies().filter { site.owns(cookieDomain: $0.domain) }
         var renewed = false
         if site == .douyin, session.name == "sessionid" {
             if signingInToDouyin() {
                 agreedLogin.clear()
+                guard AgreedLogin.sessions(in: existing).contains(session.value) else { throw NativeBridgeError.signingIn }
             } else {
                 renewed = agreedLogin.isRenewed(from: session.value, in: existing)
             }

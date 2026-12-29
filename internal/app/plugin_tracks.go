@@ -246,11 +246,11 @@ func pluginSubtitleMatchesLang(tr plugin.SubtitleTrack, preferredLang string) bo
 	}
 }
 
-// pluginOwnsSubtitleDefault reports plugins (MyEmby, MyJellyfin) whose own
+// pluginOwnsSubtitleDefault reports plugins (MyEmby, MyJellyfin, MyWebDAV) whose own
 // 默认字幕语言 picks the subtitle: it marks that track Default, or none where
 // the user wants none (#1363). For any other plugin pluginPickInitialSubtitle picks.
 func pluginOwnsSubtitleDefault(p *pluginApp) bool {
-	return p != nil && (p.id == "emby" || p.id == "jellyfin")
+	return p != nil && (p.id == "emby" || p.id == "jellyfin" || p.id == "webdav")
 }
 
 // pluginSubtitleLang is a track's language as its tag has it, "" if unknown,
@@ -593,8 +593,10 @@ func isPictureTrack(subs []media.SubtitleTrack, num uint64) bool {
 	return num != 0 && slices.ContainsFunc(subs, func(s media.SubtitleTrack) bool { return s.TrackNum == num && s.Picture() })
 }
 
+// pluginSubtitleOverlay draws the subtitle at at, in 清屏 too, as
+// tvSubtitleOverlay does.
 func (a *app) pluginSubtitleOverlay(c *ui.Context, p *pluginApp, pl *pluginPlayer, at time.Duration, subBottom float32, stage ui.Rect, controls bool) {
-	if a.clear || a.aiSub.on || pl == nil || pl.subOff {
+	if a.aiSub.on || pl == nil || pl.subOff {
 		return
 	}
 	if isPictureTrack(pl.mkvSubTracks, pl.embedSubNum) {
@@ -714,6 +716,7 @@ func (a *app) pluginSelectMKVAudioTrack(p *pluginApp, pl *pluginPlayer, trackNum
 	gen := pl.loadGen
 
 	urlKind, transcoded := pl.stream.URLKind, pl.stream.Transcoded
+	transform := pl.activeTransform
 	isAudioCard := pl.isAudioCard()
 	headers := pl.stream.Headers
 	var mc *http.Client
@@ -724,11 +727,12 @@ func (a *app) pluginSelectMKVAudioTrack(p *pluginApp, pl *pluginPlayer, trackNum
 
 	go func() {
 		opts := media.StreamOptions{
-			Headers:    headers,
-			Client:     mc,
-			FilterAds:  !isAudioCard,
-			AudioTrack: trackNum,
-			OneReader:  transcoded,
+			Headers:           headers,
+			Client:            mc,
+			FilterAds:         !isAudioCard,
+			AudioTrack:        trackNum,
+			ResponseTransform: transform,
+			OneReader:         transcoded,
 		}
 		mediaPlayers, err := a.openPluginResolvedStream(ctx, rawURL, urlKind, false, isAudioCard, opts, native)
 		a.postTab(p, func() {
@@ -759,7 +763,6 @@ func (a *app) pluginSelectMKVAudioTrack(p *pluginApp, pl *pluginPlayer, trackNum
 			if swapPos > 0 {
 				pl.seekMedia(swapPos)
 			}
-			volumeNow.Store(a.loudness())
 			pl.paused = wasPaused
 			if pl.paused {
 				pl.pauseMedia()
@@ -792,6 +795,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 	isAudioCard := pl.isAudioCard()
 	headers := pl.stream.Headers
 	fallbackKind := pl.stream.URLKind
+	transform := pl.activeTransform
 	var mc *http.Client
 	if inst != nil {
 		mc = inst.MediaClient()
@@ -815,6 +819,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 					err = rerr
 				} else {
 					resolvedStream = &st
+					transform = st.EffectiveMediaTransform()
 					rawURL, transcoded = strings.TrimSpace(st.StreamURL), st.Transcoded
 					urlKind = pluginFirstNonEmpty(st.URLKind, pluginAudioURLKind(rawURL, fallbackKind))
 					if len(st.Headers) > 0 {
@@ -830,10 +835,11 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 				err = fmt.Errorf("未解析到有效视频流地址")
 			} else {
 				opts := media.StreamOptions{
-					Headers:   headers,
-					Client:    mc,
-					FilterAds: !isAudioCard,
-					OneReader: transcoded,
+					Headers:           headers,
+					Client:            mc,
+					FilterAds:         !isAudioCard,
+					OneReader:         transcoded,
+					ResponseTransform: transform,
 				}
 				mediaPlayers, err = a.openPluginResolvedStream(ctx, rawURL, urlKind, false, isAudioCard, opts, native)
 			}
@@ -860,6 +866,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 			pl.errMsg = ""
 			pl.finished = false
 			pl.stream.StreamURL, pl.stream.Transcoded = rawURL, transcoded
+			pl.activeTransform = transform
 			if urlKind != "" {
 				pl.stream.URLKind = urlKind
 			}
@@ -887,7 +894,6 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 			if swapPos > 0 {
 				pl.seekMedia(swapPos)
 			}
-			volumeNow.Store(a.loudness())
 			pl.paused = wasPaused
 			if pl.paused {
 				pl.pauseMedia()

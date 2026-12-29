@@ -197,7 +197,7 @@ func (tp *tvPlayer) sourceLabel() string {
 	if tp.remoteLib != nil {
 		return tvJoin(tp.site.Name, tp.remoteLib.Kind.Label())
 	}
-	return tvJoin(tp.site.Name, tp.site.Type.Label())
+	return tvJoin(tp.site.Name, tp.site.TypeLabel())
 }
 
 func (tp *tvPlayer) title() string {
@@ -613,7 +613,6 @@ func (a *app) tvTogglePlay() {
 		a.tvCheckpoint(true)
 		tp.pauseMedia()
 	} else {
-		volumeNow.Store(a.loudness())
 		tp.playMedia(a.sound(modeTVBox))
 	}
 }
@@ -1407,7 +1406,6 @@ func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel 
 	if !a.tvApplyStart(tp, tp.duration()) && resume > 0 && !tp.live {
 		tp.seekMedia(resume) // checked again once the duration is known
 	}
-	volumeNow.Store(a.loudness())
 	if c := tp.cast; c != nil {
 		tp.paused = true // the renderer plays it
 		if !c.pending && c.src != tp.streamURL() {
@@ -1968,11 +1966,12 @@ func (a *app) extOnlyText(err error) string {
 }
 
 // tvHandoff opens tp's stream in the player 设置 → 通用 chose, through the
-// loopback proxy when the stream needs headers. By hand it pauses the
-// built-in player, and without an external one copies the address. When auto
-// (默认使用外部播放器打开) the episode belongs to the external player: the
-// built-in one stays closed, and a missing or failing external player falls
-// back to it.
+// loopback proxy when the stream needs headers or is a spider's relay on this
+// computer, whose answers to Range only the proxy makes up for (probeRangeSize,
+// #1749). By hand it pauses the built-in player, and without an external one
+// copies the address. When auto (默认使用外部播放器打开) the episode belongs to
+// the external player: the built-in one stays closed, and a missing or failing
+// external player falls back to it.
 func (a *app) tvHandoff(tp *tvPlayer, auto bool) {
 	t := a.tv
 	if t == nil || tp == nil {
@@ -2015,15 +2014,22 @@ func (a *app) tvHandoff(tp *tvPlayer, auto bool) {
 	a.toast = "正在交给 " + player.Name + "…"
 	go func() {
 		target, release := src, func() {}
-		if len(headers) > 0 && (strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://")) {
+		var err error
+		web := strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://")
+		relay := web && isLoopbackURLHost(pluginURLHost(src))
+		if web && len(headers) > 0 || relay {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			u, rel, err := media.ExposeProxy(ctx, src, media.StreamOptions{Headers: headers, Client: client, FilterAds: filterAds}, vod)
+			u, rel, xerr := media.ExposeProxy(ctx, src, media.StreamOptions{Headers: headers, Client: client, FilterAds: filterAds}, vod)
 			cancel()
-			if err == nil {
+			if xerr == nil {
 				target, release, headers = u, rel, nil
+			} else if relay {
+				err = xerr // the relay's own address would only fail in the player, saying nothing
 			}
 		}
-		err := launch(player, target, title, headers)
+		if err == nil {
+			err = launch(player, target, title, headers)
+		}
 		a.postTab(t, func() {
 			current := a.tv == t && t.player == tp && tp.loadGen == gen
 			if err != nil {
@@ -2310,11 +2316,9 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 	})
 }
 
-// tvSubtitleOverlay draws the external or container-embedded subtitle cue at at.
+// tvSubtitleOverlay draws the external or container-embedded subtitle cue at
+// at, in 清屏 too: the subtitle menu alone turns it off (#1746).
 func (a *app) tvSubtitleOverlay(c *ui.Context, tp *tvPlayer, at time.Duration, bottom float32, stage ui.Rect, controls bool) {
-	if a.clear {
-		return
-	}
 	if isPictureTrack(tp.embedSubs, tp.embedSubNum) {
 		if prov := tp.trackProvider(); prov != nil {
 			tp.subPicture.draw(c, "tv-subtitle-picture-", prov, tp.embedSubNum, tp.pl.vp, a.mainVideo.orientationOf(tp.pl.vp), at, tp.paused,
@@ -3111,7 +3115,7 @@ func (a *app) tvVolumeButton(c *ui.Context, tp *tvPlayer) {
 	btn := iconButton(c.Key("tv-volume"), onOff(a.muted || a.volume == 0, iconMuted, iconVolume), 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
 	a.volumeMenu(c, "tv-volume-menu", btn, &tp.volumeOpen, a.nudgeVolume, func() {
 		if v, ok := a.volumeControl(c, "tv-volume", "音量大小", a.loudness(), &a.bar().held); ok {
-			a.setVolume(v, false)
+			a.setVolumeManually(v, false)
 		}
 		m := iconButton(c.Key("tv-mute"), onOff(a.muted, iconMuted, iconVolume), 15, vid.text, onOff(a.muted, "取消静音", "静音")).AlignSelf(ui.Center)
 		if m.Clicked() {

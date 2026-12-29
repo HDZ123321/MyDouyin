@@ -26,6 +26,7 @@ import android.webkit.WebViewClient
 import androidx.annotation.RequiresApi
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.security.MessageDigest
@@ -390,33 +391,58 @@ class NativeReverseBridge internal constructor(
 
     /**
      * Forgets the Douyin login the app's WebViews hold, so the next web or QR login signs another account in
-     * rather than showing the one in use (#787). The core keeps that one, and seeds it again on the next call.
+     * rather than showing the one in use (#787). Given up, that one comes back on the core's next call ([restoreLogin]).
      */
     internal fun forgetDouyinWebLogin() {
+        val prev = runCatching { CookieManager.getInstance().getCookie(WebLoginSite.DOUYIN.cookieUrl) }.getOrNull()
+            ?.takeIf { WebLoginSite.DOUYIN.sessionKey(it) != null }
+            ?.let { ForgottenLogin(it, agreedLogin.digest) }
         agreedLogin.clear()
         discardDouyinLogin()
+        if (prev != null) forgotten = prev
         if (pageUrl != null && WebLoginSite.DOUYIN.allowsNavigation(pageUrl.orEmpty().removePrefix("blank:"))) pageUrl = null
         if (pageUrl == VERIFIED_DOUYIN) pageUrl = null
         runCatching { clearDouyinCookies(CookieManager.getInstance()) }
     }
 
+    /** The login [forgetDouyinWebLogin] took out of the WebViews, until another is made or the sign-in is given up. */
+    @Volatile private var forgotten: ForgottenLogin? = null
+
+    private class ForgottenLogin(val cookies: String, val agreed: String?)
+
+    /**
+     * Gives the WebViews back the login forgotten for a sign-in that was then given up. The page may have renewed it
+     * since the core saved its own, and that older one, seeded instead, is dead to Douyin: likes, comments and
+     * replies all failed while the app showed signed in (#1762).
+     */
+    private fun restoreLogin(manager: CookieManager) {
+        val login = forgotten ?: return
+        forgotten = null
+        val url = WebLoginSite.DOUYIN.cookieUrl
+        if (WebLoginSite.DOUYIN.sessionKey(manager.getCookie(url)) != null) return // another was made
+        seedWebCookies(manager, url, WebLoginSite.DOUYIN.cookiesForImport(login.cookies).orEmpty().map { SeedCookie(it.name, it.value) })
+        agreedLogin.digest = login.agreed
+    }
+
     /** Notes the session a web login hands the core: the page it came from may renew it before the core asks again (#1455). */
     internal fun importingDouyinLogin(cookies: List<WebAuthCookie>) {
+        forgotten = null
         cookies.firstOrNull { it.name == "sessionid" }?.let { agreedLogin.agree(it.value) }
     }
 
     /**
-     * Loads the Douyin page the core reads through afresh on its next call, in the same view. A read Douyin held
+     * Loads the page of [site] the core reads through afresh on its next call, in the same view. A read Douyin held
      * back for its verification leaves its captcha in that page, at the hidden view's size, and every read asked
      * there later answers held back again (internal/dy pageGet sees the captcha, or waits it out), however the
      * user passed the verification in the app's visible page (#761).
      */
-    internal fun reloadDouyinPage() {
+    internal fun reloadPage(site: WebLoginSite) {
         val current = pageUrl ?: return
-        if (current == VERIFIED_DOUYIN || WebLoginSite.DOUYIN.allowsNavigation(current)) pageUrl = null
+        if (site == WebLoginSite.DOUYIN && current == VERIFIED_DOUYIN || site.allowsNavigation(current)) pageUrl = null
     }
 
     internal fun discardDouyinLogin() {
+        forgotten = null
         verifiedLogin?.destroy()
         verifiedLogin = null
         if (pageUrl == WebLoginSite.DOUYIN.loginUrl || pageUrl == VERIFIED_DOUYIN) pageUrl = null
@@ -438,6 +464,7 @@ class NativeReverseBridge internal constructor(
                     val manager = CookieManager.getInstance()
                     val signingIn = signingInToDouyin()
                     val changedLogin = withContext(Dispatchers.IO) {
+                        if (!signingIn && WebLoginSite.DOUYIN.ownsUrl(params.url)) restoreLogin(manager)
                         val current = if (WebLoginSite.DOUYIN.ownsUrl(params.url)) agreedLogin.current(manager, seeds, signingIn) else seeds
                         seedWebCookies(manager, params.url, current)
                     }
@@ -676,25 +703,37 @@ private val douyinWriteCookies = setOf("sessionid", "sessionid_ss", "sid_tt", "s
  * one signed the user out of both, for good (#1455).
  */
 internal class AgreedLogin(private val prefs: SharedPreferences) {
+    var digest: String?
+        get() = prefs.getString(KEY, null)
+        set(value) {
+            if (value != digest) prefs.edit().putString(KEY, value).apply() // null removes it
+        }
+
     fun agree(session: String) {
-        val digest = digest(session)
-        if (prefs.getString(KEY, null) != digest) prefs.edit().putString(KEY, digest).apply()
+        digest = digest(session)
     }
 
-    fun clear() = prefs.edit().remove(KEY).apply()
+    fun clear() {
+        digest = null
+    }
 
-    /** [seeds] with the login the WebViews renewed in place of the one it replaced, or [seeds] as they are. */
+    /**
+     * [seeds] with the login the WebViews renewed in place of the one it replaced, or [seeds] as they are. While the
+     * user signs in, the WebViews' login is theirs: writing the one before over it signed them out again before the
+     * app had read the new one (#1590), so the call fails until they are through.
+     */
     fun current(manager: CookieManager, seeds: List<SeedCookie>, signingIn: Boolean): List<SeedCookie> {
         val saved = seeds.firstOrNull { it.name == "sessionid" }?.value ?: return seeds
-        if (signingIn) {
-            clear()
-            return seeds
-        }
         val held = manager.getCookie(WebLoginSite.DOUYIN.cookieUrl).orEmpty().split(';').associate { part ->
             part.substringBefore('=').trim() to part.substringAfter('=', "").trim()
         }
         val renewed = held["sessionid"].orEmpty()
-        if (renewed.isEmpty() || renewed == saved || prefs.getString(KEY, null) != digest(saved)) {
+        if (signingIn) {
+            clear()
+            check(renewed == saved) { "正在登录抖音，登录完成后再试" }
+            return seeds
+        }
+        if (renewed.isEmpty() || renewed == saved || digest != digest(saved)) {
             agree(saved)
             return seeds
         }
@@ -829,6 +868,24 @@ internal fun keepCodecsUnprobed(view: WebView, url: String?) {
     val system = runCatching { WebSettings.getDefaultUserAgent(view.context) }.getOrDefault("")
     val chrome = NativeReverseBridge.chromeMajor(system) ?: NativeReverseBridge.webViewPackageChromeMajor(view.context)
     if (chrome != null && chrome < CODEC_LIST_CHROME) view.evaluateJavascript(NO_DRM_QUERY, null)
+}
+
+/**
+ * Has a finger on Douyin's captcha move only its slider: the page is wider or taller than the phone and was panned
+ * along with it (#1507). The rule has to be inside the captcha's own frame, as touch-action on an iframe does not
+ * reach the touches in it; the rest of the page still scrolls, and two fingers still zoom.
+ */
+private const val HOLD_CAPTCHA =
+    "addEventListener('DOMContentLoaded',function(){var s=document.createElement('style');" +
+        "s.textContent=(location.pathname.indexOf('/verifycenter/captcha/')>=0?'html':" +
+        "'#vc_captcha_wrapper,.captcha_verify_container,.vc-captcha-verify-container,#secsdk-captcha-drag-wrapper')+" +
+        "'{touch-action:pinch-zoom!important}';document.documentElement.appendChild(s)})"
+
+/** Runs [HOLD_CAPTCHA] in every frame [view] loads from now on. */
+internal fun holdCaptchaStill(view: WebView) {
+    if (runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }.getOrDefault(false)) {
+        WebViewCompat.addDocumentStartJavaScript(view, HOLD_CAPTCHA, setOf("*"))
+    }
 }
 
 /**

@@ -145,7 +145,9 @@ internal fun phoneBrowseSections(
     hongguoList: Boolean,
 ): List<PhoneBrowseSection> {
     val result = mutableListOf<PhoneBrowseSection>()
-    var items = page.items.filterNot { it.isUserCard }
+    // 抖音 我的 → 关注的人 (#1658) and 红果 追剧 → 出品方 list those followed; elsewhere an account is no work.
+    val accounts = tab.kind == ChannelKind.MINE && page.items.isNotEmpty() && page.items.all { it.isUserCard }
+    var items = if (accounts) page.items else page.items.filterNot { it.isUserCard }
     val primary = channels.firstOrNull { !it.isImmersiveSwipe(mode) }?.id == tab.id
 
     fun hero(limit: Int) {
@@ -200,11 +202,12 @@ internal fun phoneBrowseSections(
         Mode.HONGGUO -> {
             hero(4)
             resume()
-            if (tab.id != "track") top10(if (tab.id == "rank") "Top 10 飙升热榜" else "Top 10 热播榜")
+            // 分类 is in the order picked in its filters, not by plays (#1582).
+            if (tab.id != "track" && tab.id != "category") top10(if (tab.id == "rank") "Top 10 飙升热榜" else "Top 10 热播榜")
             shelves()
             val title = when (tab.id) {
                 "rank" -> "完整榜单"
-                "track" -> "我的追剧单"
+                "track" -> if (accounts) "关注的出品方" else "我的追剧单"
                 else -> "全部剧场"
             }
             grid(title, if (hongguoList) PhoneCardStyle.HONGGUO_ROW else PhoneCardStyle.DRAMA_POSTER)
@@ -728,6 +731,12 @@ internal fun TabletChannelStrip(vm: AppViewModel) {
             )
             Spacer(Modifier.width(6.dp))
         }
+        if (vm.mode == Mode.FANQIE && vm.channelId != "shelf") {
+            var open by remember { mutableStateOf(false) }
+            vm.client?.takeIf { open }?.let { core -> PhoneRootSheet { FanqieSourcesSheet(core) { open = false } } }
+            PhoneSecondaryButton(label = "书源管理", onClick = { open = true }, leadingIcon = PhoneIcons.Sliders, height = 34.dp)
+            Spacer(Modifier.width(6.dp))
+        }
         if (vm.supportsComicSources(vm.mode)) {
             PhoneSecondaryButton(
                 label = "漫源管理",
@@ -872,7 +881,7 @@ internal fun PhoneCardActionSheet(vm: AppViewModel, target: CardMenuTarget, onDi
     val tokens = MyDouyinColors.current
     val collected = vm.isCardCollected(card)
     val actions = phoneCardActionsFor(
-        card, vm.canShowDouyinDislike(target.feedKey), fromHistory = vm.page == Page.HISTORY && target.feedKey == null,
+        card, vm.canShowDouyinDislike(target.feedKey), fromHistory = vm.page == Page.HISTORY && target.feedKey == null || vm.isHongguoRecent(target.feedKey),
         youtubeRecommended = vm.page != Page.HISTORY && vm.canHideYouTube(card, target.feedKey),
         youtubeHistory = card.source == Mode.YOUTUBE && vm.isYouTubeHistory(target.list),
         fanqieRecent = card.source == Mode.FANQIE && target.feedKey == vm.feedKey(Mode.FANQIE, "recent"),

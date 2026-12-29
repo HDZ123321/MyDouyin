@@ -159,7 +159,7 @@ final class ShortPhotoStageView: UIView, UIScrollViewDelegate {
         guard isPlaying, !isHeld, turnsPictures else { return }
         turnTask = Task { [weak self] in
             try? await Task.sleepCompat(milliseconds: Int(Self.dwell * 1000))
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.urls.count > 1 else { return }
             // After the last one, from the first again, as a short video loops here.
             self.turn(to: (self.page + 1) % self.urls.count)
             self.scheduleTurn()

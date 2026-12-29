@@ -26,8 +26,8 @@ import (
 	"github.com/andybalholm/brotli"
 	"golang.org/x/net/publicsuffix"
 
-	"douyin/internal/atomicfile"
 	"douyin/internal/netproxy"
+	"douyin/internal/securestore"
 )
 
 const (
@@ -200,7 +200,7 @@ func (c *cookieStore) ensureLoadedLocked() {
 	if c.path == "" {
 		return
 	}
-	raw, err := os.ReadFile(c.path)
+	raw, err := securestore.ReadFile(c.path)
 	if err != nil {
 		return
 	}
@@ -224,7 +224,7 @@ func (c *cookieStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(c.path, raw, 0o600)
+	return securestore.WriteFile(c.path, raw)
 }
 
 func (c *cookieStore) HasCookies() bool {

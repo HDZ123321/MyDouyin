@@ -172,6 +172,10 @@ final class CoreMediaRepository: AsyncMediaRepository {
         )
     }
 
+    func translateTexts(_ texts: [String], source: ModeID) async throws -> [String] {
+        try await client.translateTexts(mode: source, texts: texts)
+    }
+
     func emotePanel(for card: MediaCard) async throws -> [EmotePackageItem] {
         let source = card.source
         return try await client.emotePanel(mode: source).packages.map { pkg in
@@ -311,6 +315,18 @@ final class CoreMediaRepository: AsyncMediaRepository {
 
     func history(limit: Int) async throws -> [MediaCard] {
         try await client.history(limit: limit).map(card)
+    }
+
+    func localHistory(limit: Int) async throws -> [MediaCard] {
+        try await client.history(limit: limit, remote: false).map(card)
+    }
+
+    func bookmarks() async throws -> [MediaCard] {
+        try await client.bookmarks().map(card)
+    }
+
+    func setBookmark(_ card: MediaCard, saved: Bool) async throws {
+        try await client.setBookmark(wireCard(card), saved: saved)
     }
 
     func play(
@@ -655,11 +671,16 @@ final class CoreMediaRepository: AsyncMediaRepository {
             relatedCards = wire.related.map(card)
         }
 
+        let producer = wire.card.extra["producer"].flatMap { entry -> DetailProducer? in
+            guard let id = entry["id"]?.stringValue, let name = entry["name"]?.stringValue else { return nil }
+            return DetailProducer(id: id, name: name)
+        }
+
         return MediaDetailData(
             card: main,
             seriesTitle: main.title,
             seriesMeta: meta,
-            studioName: main.author,
+            studioName: producer?.name ?? (main.source == .hongguo ? "" : main.author),
             description: wire.description,
             year: wire.year,
             area: wire.area,
@@ -679,7 +700,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             followed: wire.followed,
             related: relatedCards,
             comments: [],
-            postBody: wire.postBody.map { postBody($0, source: wire.card.source.rawValue) }
+            postBody: wire.postBody.map { postBody($0, source: wire.card.source.rawValue) },
+            producer: producer
         )
     }
 
@@ -848,7 +870,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         PagedCommentResult(
             items: page.items.map { commentItem($0, source: source) },
             nextCursor: page.nextCursor, hasMore: page.hasMore, canPost: page.canPost,
-            totalCount: Int(clamping: page.total)
+            totalCount: Int(clamping: page.total), searchWord: page.searchWord
         )
     }
 
@@ -875,7 +897,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
                     likeCount: Int(clamping: reply.likeCount),
                     liked: reply.liked,
                     imageURLs: reply.images.compactMap { client.imageURL(for: $0, source: source.rawValue) },
-                    segments: commentSegments(reply.segments, source: source)
+                    segments: commentSegments(reply.segments, source: source),
+                    translatable: reply.translatable
                 )
             },
             avatarMood: Self.mood(seed: comment.author),
@@ -887,7 +910,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             isAuthor: comment.isAuthor,
             replyTo: comment.replyTo,
             score: comment.score,
-            segments: commentSegments(comment.segments, source: source)
+            segments: commentSegments(comment.segments, source: source),
+            translatable: comment.translatable
         )
     }
 
@@ -950,7 +974,9 @@ final class CoreMediaRepository: AsyncMediaRepository {
                 items: section.items.map(card),
                 errorMessage: section.error,
                 errorCode: section.errorCode,
-                nextCursor: section.nextCursor
+                verify: section.verify,
+                nextCursor: section.nextCursor,
+                restCursor: section.restCursor
             )
         }
     }
@@ -984,7 +1010,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             commentCountText: MediaFormat.compactCount(Int(clamping: wire.actions.commentCount)), publishedText: wire.pubTime,
             artworkMood: Self.mood(seed: source + "/" + wire.id), artworkMonogram: Self.monogram(wire.title),
             coverURL: client.imageURL(for: wire.cover, source: source),
-            extra: wire.ipLabel.isEmpty ? [:] : ["ipLabel": .string(wire.ipLabel)],
+            extra: ["ipLabel": wire.ipLabel, "aiNotice": wire.aiNotice].filter { !$0.value.isEmpty }.mapValues { .string($0) },
             authorAvatarURL: client.imageURL(for: wire.authorAvatar, source: source)
         )
         let options = { (list: [CoreQuality]) in list.map { PlayOptionItem(id: $0.id, label: $0.label, active: $0.active) } }
@@ -1002,10 +1028,11 @@ final class CoreMediaRepository: AsyncMediaRepository {
             resumePositionSec: wire.resumePositionSec,
             skipIntroSec: wire.skipIntroSec,
             skipOutroSec: wire.skipOutroSec,
+            canSetSkip: wire.canSetSkip,
             qualities: options(wire.qualities),
             audioQualities: options(wire.audioQualities),
             audioTracks: options(wire.audioTracks),
-            routes: wire.routes.map { PlayOptionItem(id: $0.id, label: $0.name, active: $0.active) },
+            routes: wire.routes.map { PlayOptionItem(id: $0.id, label: $0.name, active: $0.active, episode: $0.episode) },
             episodes: wire.episodes.map { episode in
                 EpisodeItem(
                     index: episode.index, id: episode.id, title: episode.title, durationSec: episode.durationSec,
@@ -1037,7 +1064,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
                 commentCount: Int(clamping: wire.actions.commentCount)
             ),
             nextCard: wire.nextCard.map(card),
-            photoURLs: wire.photos.compactMap { client.tokenizedURL($0.url) }
+            photoURLs: wire.photos.compactMap { client.tokenizedURL($0.url) },
+            skipSegments: wire.skipSegments
         )
     }
 
@@ -1061,7 +1089,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             streamKind: url.isFileURL ? .progressive : (PlayStreamKind(rawValue: item.streamType) ?? .hls),
             headers: [:], audioURL: nil, volumeGain: 1,
             aspectRatio: main.isVertical ? 9.0 / 16.0 : 16.0 / 9.0,
-            durationSec: 0, resumePositionSec: 0, skipIntroSec: 0, skipOutroSec: 0,
+            durationSec: 0, resumePositionSec: 0, skipIntroSec: item.skipIntroSec, skipOutroSec: item.skipOutroSec,
+            canSetSkip: item.canSetSkip || item.source == .tvbox, // MyTV downloads from before the core said so
             qualities: [], audioQualities: [], routes: [], episodes: [], currentEpisodeIndex: 0,
             chapters: [], subtitles: [],
             danmaku: DanmakuSourceInfo(supported: false, isLive: false, endpoint: "", wsEndpoint: ""),
@@ -1150,6 +1179,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         app.shortVideoScale = scaleIDs.first { $0.1 == core.shortVideoScale }?.0 ?? .fitCenter
         app.defaultMode = core.defaultMode.rawValue.isEmpty ? local.defaultMode : core.defaultMode
         app.autoplayNext = core.autoNext
+        app.autoNextShuffle = core.autoNextShuffle
         app.skipIntroOutro = core.skipIntroOutro
         app.loudnessNorm = core.loudnessNorm
         app.defaultSpeed = Float(core.defaultSpeed)
@@ -1158,18 +1188,26 @@ final class CoreMediaRepository: AsyncMediaRepository {
         app.danmakuFontScale = Float(core.danmakuSize)
         app.danmakuOpacity = Float(core.danmakuOpacity)
         app.danmakuArea = Float(core.danmakuArea)
+        app.danmakuBehindHeader = core.danmakuBehindHeader
+        app.showsAINotice = core.showAINotice
         app.subtitlesEnabled = core.subtitles
         app.subtitlesBilingual = core.subtitleBilingual
         app.subtitleFontScale = Float(core.subtitleSize)
         app.preferredQuality = core.preferredQuality.isEmpty ? automaticQuality : core.preferredQuality
         app.biliAudioTier = biliAudioTiers.first { $0.wire == core.biliAudioQuality }?.label ?? biliAudioTiers[0].label
+        app.biliSponsor = core.biliSponsor
+        app.biliSponsorServer = core.biliSponsorServer
+        app.biliSponsorPolicy = core.biliSponsorPolicy
         app.youtubeSignedPlay = core.youtubeSignedPlay
+        app.autoTranslate = core.autoTranslate
+        app.incognito = core.incognito
+        app.incognitoSources = core.incognitoSources
         app.skipLiveInShortFeed = core.skipLive
         app.hiddenDouyinChannels = core.hiddenDouyinChannels
         app.douyinBlockedAuthors = core.douyinFilter.blockedAuthors
         app.douyinAds = DouyinAdRules(
             skips: core.skipAds, enhanced: core.douyinFilter.skipCommerce, inPicks: core.douyinFilter.adsInPicks,
-            keywords: core.douyinFilter.keywords
+            keywords: core.douyinFilter.keywords, skipsPhotos: core.douyinFilter.skipPhotos
         )
         app.tiktokRegion = core.tiktokRegion
         app.overseasProxyURL = core.proxyUrl
@@ -1192,6 +1230,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         core.shortVideoScale = scaleIDs.first { $0.0 == app.shortVideoScale }?.1 ?? "fit_center"
         core.defaultMode = app.defaultMode
         core.autoNext = app.autoplayNext
+        core.autoNextShuffle = app.autoNextShuffle
         core.skipIntroOutro = app.skipIntroOutro
         core.loudnessNorm = app.loudnessNorm
         core.defaultSpeed = keep(base.defaultSpeed, app.defaultSpeed)
@@ -1200,6 +1239,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
         core.danmakuSize = keep(base.danmakuSize, app.danmakuFontScale)
         core.danmakuOpacity = keep(base.danmakuOpacity, app.danmakuOpacity)
         core.danmakuArea = keep(base.danmakuArea, app.danmakuArea)
+        core.danmakuBehindHeader = app.danmakuBehindHeader
+        core.showAINotice = app.showsAINotice
         core.subtitles = app.subtitlesEnabled
         core.subtitleBilingual = app.subtitlesBilingual
         core.subtitleSize = keep(base.subtitleSize, app.subtitleFontScale)
@@ -1207,7 +1248,13 @@ final class CoreMediaRepository: AsyncMediaRepository {
         if let tier = biliAudioTiers.first(where: { $0.label == app.biliAudioTier }) {
             core.biliAudioQuality = tier.wire
         }
+        core.biliSponsor = app.biliSponsor
+        core.biliSponsorServer = app.biliSponsorServer
+        core.biliSponsorPolicy = app.biliSponsorPolicy
         core.youtubeSignedPlay = app.youtubeSignedPlay
+        core.autoTranslate = app.autoTranslate
+        core.incognito = app.incognito
+        core.incognitoSources = app.incognitoSources
         core.skipLive = app.skipLiveInShortFeed
         core.hiddenDouyinChannels = app.hiddenDouyinChannels
         core.douyinFilter.blockedAuthors = app.douyinBlockedAuthors
@@ -1215,6 +1262,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         core.douyinFilter.skipCommerce = app.douyinAds.enhanced
         core.douyinFilter.adsInPicks = app.douyinAds.inPicks
         core.douyinFilter.keywords = app.douyinAds.keywords
+        core.douyinFilter.skipPhotos = app.douyinAds.skipsPhotos
         core.tiktokRegion = app.tiktokRegion
         core.proxyUrl = app.overseasProxyURL
         core.tvboxUseProxy = app.tvboxUseProxy
