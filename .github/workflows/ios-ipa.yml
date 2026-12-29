@@ -22,7 +22,7 @@ on:
       runner:
         description: "GitHub Actions macOS runner label"
         type: string
-        default: "macos-26"
+        default: "macos-26-intel"
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ concurrency:
 jobs:
   build-ios:
     name: Build iOS arm64 IPA
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     env:
       GOTOOLCHAIN: auto
     steps:
