@@ -1045,7 +1045,7 @@ final class FeatureContractTests: XCTestCase {
         XCTAssertEqual(ImageDiskCacheLimitOption.persisted(defaults: testDefaults), .gb1)
 
         // 8. Regression: LongPlayerViewController view hierarchy & constraints must load without crashing
-        let store = AppStore.shared
+        let store = makeIsolatedSmokeStore()
         let router = AppRouter(store: store)
         for mode in [ModeID.bili, ModeID.youtube, ModeID.renren] {
             let sample = MediaCard(
@@ -1152,7 +1152,7 @@ final class FeatureContractTests: XCTestCase {
         diag.clearAllReports()
 
         // 7. Multi-size Stage Manager & rotation layout smoke test across core VCs
-        let store = AppStore.shared
+        let store = makeIsolatedSmokeStore()
         let router = AppRouter(store: store)
         let viewports = [
             CGRect(x: 0, y: 0, width: 1194, height: 834), // iPad Landscape
@@ -1224,7 +1224,7 @@ final class FeatureContractTests: XCTestCase {
         XCTAssertNil(selectedPage)
 
         // 4. LongPlayer mirror flip & eye-care presets + empty-room 1+2 split live grid div-by-zero regression check
-        let store = AppStore.shared
+        let store = makeIsolatedSmokeStore()
         let router = AppRouter(store: store)
         let savedLiveLayout = store.liveGridLayout
         defer { store.setLiveGridLayout(savedLiveLayout) }
@@ -1268,6 +1268,17 @@ final class FeatureContractTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    @MainActor
+    private func makeIsolatedSmokeStore() -> AppStore {
+        let suite = "FeatureContractTests.Smoke.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(repository: MockMediaRepository.shared, defaults: defaults)
+        store.attachCore(state: .unavailable, client: nil, repository: nil)
+        return store
+    }
 
     override func tearDown() {
         MockURLProtocol.reset()

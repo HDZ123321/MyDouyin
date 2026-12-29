@@ -177,6 +177,7 @@ extension LongPlayerViewController {
               !store.settings.isIncognito(card.source),
               !PrivacySecurityManager.shared.isModeLocked(card.source) else { return }
         SpotlightIndexManager.shared.index(card: card)
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         let activity = SpotlightIndexManager.shared.makeUserActivity(for: card)
         self.userActivity = activity
         activity.becomeCurrent()

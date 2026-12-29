@@ -66,9 +66,9 @@ final class QuickCommandPaletteController: UIViewController, UITableViewDataSour
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
+        setupViews()
         buildCommands()
         applyFilter(query: "")
-        setupViews()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -249,9 +249,15 @@ final class QuickCommandPaletteController: UIViewController, UITableViewDataSour
         selectedIndex = 0
         emptyLabel.isHidden = !filtered.isEmpty
         tableView.reloadData()
-        if !filtered.isEmpty {
-            tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
-        }
+        safeScrollToRow(0, at: .top, animated: false)
+    }
+
+    private func safeScrollToRow(_ row: Int, at position: UITableView.ScrollPosition, animated: Bool) {
+        guard tableView.dataSource != nil,
+              tableView.numberOfSections > 0,
+              row >= 0,
+              row < tableView.numberOfRows(inSection: 0) else { return }
+        tableView.scrollToRow(at: IndexPath(row: row, section: 0), at: position, animated: animated)
     }
 
     private func setupViews() {
@@ -376,14 +382,14 @@ final class QuickCommandPaletteController: UIViewController, UITableViewDataSour
         guard !filtered.isEmpty else { return }
         selectedIndex = max(0, selectedIndex - 1)
         tableView.reloadData()
-        tableView.scrollToRow(at: IndexPath(row: selectedIndex, section: 0), at: .none, animated: true)
+        safeScrollToRow(selectedIndex, at: .none, animated: true)
     }
 
     @objc private func handleMoveDown() {
         guard !filtered.isEmpty else { return }
         selectedIndex = min(filtered.count - 1, selectedIndex + 1)
         tableView.reloadData()
-        tableView.scrollToRow(at: IndexPath(row: selectedIndex, section: 0), at: .none, animated: true)
+        safeScrollToRow(selectedIndex, at: .none, animated: true)
     }
 
     @objc private func handleConfirmSelection() {
