@@ -383,6 +383,10 @@ final class CommentsSheetController: UIViewController {
         glass.bounds = CGRect(x: 0, y: -1.5, width: 11.5, height: 11.5)
         title.append(NSAttributedString(attachment: glass))
         searchButton.setAttributedTitle(title, for: .normal)
+        if !searchWord.isEmpty {
+            _ = searchButton.titleLabel
+            searchButton.layoutIfNeeded()
+        }
     }
 
     private func refreshSortButtonTitle() {

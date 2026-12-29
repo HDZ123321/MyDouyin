@@ -145,7 +145,7 @@ final class PhoneParity1583To1605Tests: XCTestCase {
         let settings = AccountAndProxyViewController(store: store)
         window = harness.show(UINavigationController(rootViewController: settings))
         let table = try XCTUnwrap(settings.view.shown(UITableView.self).first)
-        let row = IndexPath(row: store.douyinChannelCatalog.count + 2, section: 1)
+        let row = IndexPath(row: 3, section: 1)
         await waitFor("the row", in: window) {
             table.scrollToRow(at: row, at: .middle, animated: false)
             table.layoutIfNeeded()

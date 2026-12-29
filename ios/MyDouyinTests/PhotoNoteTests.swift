@@ -202,7 +202,10 @@ final class PhotoNoteTests: XCTestCase {
         let store = try coreStore()
         serveNote()
         let (nav, page) = openNote(store)
-        XCTAssertTrue(waitUntil { self.texts(in: nav, page).contains("共 25 条评论") })
+        XCTAssertTrue(waitUntil {
+            self.texts(in: nav, page).contains("共 25 条评论")
+                && self.view("note.comment.c1.more", in: page) != nil
+        })
         let comments = "/api/v1/modes/xhs/comments"
 
         MockURLProtocol.route(comments, 200, Data("""
