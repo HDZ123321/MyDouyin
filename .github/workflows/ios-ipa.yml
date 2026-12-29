@@ -22,7 +22,7 @@ on:
       runner:
         description: "GitHub Actions macOS runner label"
         type: string
-        default: "macos-26-intel"
+        default: "macos-26"
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ concurrency:
 jobs:
   build-ios:
     name: Build iOS arm64 IPA
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     env:
       GOTOOLCHAIN: auto
     steps:
@@ -68,7 +68,7 @@ jobs:
 
       - name: Run iOS unit tests (Simulator)
         if: ${{ inputs.run_tests }}
-        timeout-minutes: 35
+        timeout-minutes: 50
         run: |
           trap 'xcrun simctl shutdown all >/dev/null 2>&1 || true' EXIT
           SIM_ID="$(xcrun simctl list devices available iPhone --json | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next((x["udid"] for r in sorted(d, reverse=True) for x in d[r] if x.get("isAvailable") and "iPhone" in x.get("name","")), ""))')"

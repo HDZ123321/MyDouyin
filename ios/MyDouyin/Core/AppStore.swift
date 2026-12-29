@@ -92,6 +92,7 @@ final class AppStore {
     private var lastHongguoSync: Date?
     private var isCheckingHongguoUpdates = false
     private var lastHongguoUpdateCheck = Date.distantPast
+    private var bookmarksMutationGeneration: UInt64 = 0
     private static let hongguoSyncInterval: TimeInterval = 45
     private let startRuntime: (@Sendable () async -> CoreRuntimeState)?
     private let coreClientConfiguration: URLSessionConfiguration?
@@ -707,8 +708,10 @@ final class AppStore {
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
     }
 
-    func refreshBookmarks() async {
+    func refreshBookmarks(forceOverwrite: Bool = false) async {
+        let generationAtStart = bookmarksMutationGeneration
         guard let coreRepository, let items = try? await coreRepository.bookmarks() else { return }
+        guard forceOverwrite || bookmarksMutationGeneration == generationAtStart else { return }
         bookmarks = items
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
     }
@@ -1794,6 +1797,7 @@ final class AppStore {
     }
 
     private func markBookmarked(_ saved: Bool, card: MediaCard) {
+        bookmarksMutationGeneration &+= 1
         bookmarks.removeAll { $0.id == card.id && $0.source == card.source }
         if saved { bookmarks.insert(card, at: 0) }
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
@@ -1806,7 +1810,7 @@ final class AppStore {
             _ = try await client()
             try await coreRepository?.setBookmark(card, saved: saved)
         } catch {
-            await refreshBookmarks()
+            await refreshBookmarks(forceOverwrite: true)
             throw error
         }
     }

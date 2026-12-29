@@ -889,7 +889,7 @@ final class FeatureContractTests: XCTestCase {
         XCTAssertEqual(sheet.activeCornerRadius, 28.0, accuracy: 0.5)
 
         // Hardware keyboard commands exist on SearchViewController and MediaDetailViewController.
-        let store = AppStore(repository: MockMediaRepository.shared)
+        let store = makeIsolatedSmokeStore()
         let router = AppRouter(store: store)
         let searchVC = SearchViewController(store: store, router: router)
         let searchInputs = (searchVC.keyCommands ?? []).compactMap(\.input)
