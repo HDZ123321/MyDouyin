@@ -429,7 +429,7 @@ final class MainShellController: UIViewController {
 
     func refreshActiveFeed() {
         if selectedTab == .discover {
-            discoverBrowseController?.scrollToTopOrRefreshActiveFeed()
+            discoverBrowseController?.refreshActiveFeedAndScrollToTop()
         }
     }
 

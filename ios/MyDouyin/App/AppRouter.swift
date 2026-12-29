@@ -98,7 +98,7 @@ final class AppRouter: AppRouting {
         let vc = ModeDeckSheetController(store: store, router: self)
         if presenter.traitCollection.userInterfaceIdiom == .pad {
             vc.modalPresentationStyle = .formSheet
-            vc.preferredContentSize = CGSize(width: 640, height: ModeDeckSheetController.contentHeight + 24)
+            vc.preferredContentSize = CGSize(width: 580, height: 640)
         }
         if let sheet = vc.sheetPresentationController {
             sheet.detents = [.medium(), .large()]

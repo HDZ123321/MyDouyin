@@ -464,11 +464,11 @@ final class ZhihuArticleViewController: UIViewController {
     }
 
     @objc private func handlePrevAnswerShortcut() {
-        stepAnswer(by: -1)
+        selectAnswer(at: reading.index - 1)
     }
 
     @objc private func handleNextAnswerShortcut() {
-        stepAnswer(by: 1)
+        selectAnswer(at: reading.index + 1)
     }
 
     @objc private func handleEscapeShortcut() {

@@ -2229,7 +2229,7 @@ final class ShortFeedViewController: UIViewController {
         let idx = speeds.firstIndex(where: { abs($0 - current) < 0.03 }) ?? 1
         let next = speeds[min(max(0, idx + delta), speeds.count - 1)]
         pool.setPlaybackRate(next)
-        ToastPresenter.show("播放倍速：\(Self.formatSpeed(next))", in: self)
+        ToastPresenter.show("播放倍速：\(PlaybackMath.rateLabel(next))", in: self)
     }
 
     @objc private func handleKeyEscape() {

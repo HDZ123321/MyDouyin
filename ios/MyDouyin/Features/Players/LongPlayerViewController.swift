@@ -5722,7 +5722,7 @@ final class LongPlayerViewController: UIViewController {
         engine.setRate(playbackSpeed)
         store.settings.defaultSpeed = playbackSpeed
         refreshControlLabels()
-        ToastPresenter.show("播放倍速：\(formatSpeed(playbackSpeed))", in: self)
+        ToastPresenter.show("播放倍速：\(PlaybackMath.rateLabel(playbackSpeed))", in: self)
         scheduleAutoHideHUD()
     }
 
